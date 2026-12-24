@@ -8,9 +8,8 @@
 //!   the key row and the input method there: a phone has no keys to bind.
 //! - **Feel** ([`feel`]): a switch flipped, a choice or a step taken tick
 //!   (selection); a stepper stopping at its bound is a rigid impact.
-//! - **Suggestions** for the text editors ([`suggest`]): the login shells the
-//!   machine lists in `/etc/shells` for Shell, the folders in the one typed so
-//!   far for Start folder.
+//! - **Suggestions** for the text editors: [`suggest_shell`] offers the login
+//!   shells and [`suggest_folder`] the subfolders of the typed path.
 //! - **The edge pull**, Back's twin ([`mount`]): on a pushed page a finger from
 //!   the left edge drags the page off to the right 1:1; past halfway (a light
 //!   impact) or flung it goes back, short of it it springs home.
@@ -249,23 +248,18 @@ pub(super) fn feel(doc: &mut Document, feel: Feel) {
 	});
 }
 
-/// What the text setting labeled `label` might hold, given `value`: Shell
-/// offers the machine's login shells, Start folder the folders in the one
-/// typed so far.
-pub(super) fn suggest(label: &str, value: &str) -> Vec<String> {
-	match label {
-		label if label == stencil_i18n::tr!("prefs.pages.shell") => {
-			#[cfg(native)]
-			let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
-			#[cfg(wasm)]
-			let listed = String::new();
-			shells(&listed, value)
-		},
-		label if label == stencil_i18n::tr!("prefs.pages.start_folder") => {
-			folders(value, &crate::session::home_dir(), subfolders)
-		},
-		_ => Vec::new(),
-	}
+/// The local login shells matching `value`.
+pub(super) fn suggest_shell(value: &str) -> Vec<String> {
+	#[cfg(native)]
+	let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+	#[cfg(wasm)]
+	let listed = String::new();
+	shells(&listed, value)
+}
+
+/// The local subfolders matching `value`.
+pub(super) fn suggest_folder(value: &str) -> Vec<String> {
+	folders(value, &crate::session::home_dir(), subfolders)
 }
 
 /// The most folders Start folder suggests.
@@ -297,13 +291,13 @@ fn folders(
 	list: impl Fn(&std::path::Path) -> Vec<String>,
 ) -> Vec<String> {
 	let value = value.trim();
-	let (dir, leaf) = match value.rfind('/') {
+	let (dir, leaf) = match value.rfind(std::path::is_separator) {
 		Some(at) => value.split_at(at + 1),
 		None if value == "~" => ("~/", ""),
 		None => ("~/", value),
 	};
 	let path = match dir.strip_prefix('~') {
-		Some(rest) => home.join(rest.trim_start_matches('/')),
+		Some(rest) => home.join(rest.trim_start_matches(std::path::is_separator)),
 		// An absolute path replaces `home`.
 		None => home.join(dir),
 	};

@@ -200,7 +200,7 @@ fn language(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	language(doc, prefs, model);
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.pages.tabs_and_splits"));
-	text(
+	let shell = text(
 		doc,
 		prefs,
 		model,
@@ -211,6 +211,7 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.shell.clone(),
 		|s, v| s.shell = v,
 	);
+	kit::text_suggestions(doc, shell, super::phone::suggest_shell);
 	segmented(
 		doc,
 		prefs,
@@ -259,7 +260,7 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.new_tabs,
 		|s, v| s.new_tabs = v,
 	);
-	#[cfg(desktop)]
+	#[cfg(native)]
 	start_folder(doc, prefs, model, sec);
 	segmented(
 		doc,
@@ -394,35 +395,56 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 	}
 }
 
-/// General › Tabs and splits › Start folder: this machine's folder for
-/// windows, sessions and tabs with nothing to inherit
-/// ([`settings::Settings::start_folder`]), a field with the path picker's
-/// drop-down of folders; on the phone's stacked sheet, a text row pushing
-/// its editor, which suggests folders ([`super::phone::suggest`]).
-#[cfg(desktop)]
+/// General › Tabs and splits › Global start folder: the host's default folder
+/// ([`settings::Settings::start_folder`]). Desktop uses the path picker;
+/// the phone's stacked settings use the existing text editor.
+#[cfg(native)]
 fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec: NodeId) {
-	use crate::view::git::pathpick;
+	let remote_host = model.remote_host;
+	#[cfg(not(desktop))]
+	if remote_host.is_none() {
+		return;
+	}
+	let host = remote_host.and_then(|id| model.hosts.iter().find(|host| host.id == id));
 
-	let hint = stencil_i18n::tr!(
-		"prefs.pages.where_new_windows_and_sessions_on_host",
-		host = hosts::this_machine().as_ref()
-	);
-	if prefs.stacked(doc) {
-		text(
+	let host = host
+		.map_or_else(|| hosts::this_machine(), |host| std::borrow::Cow::Borrowed(host.name.as_str()));
+	let hint =
+		stencil_i18n::tr!("prefs.pages.where_new_windows_and_sessions_on_host", host = host.as_ref());
+	let label = stencil_i18n::tr!("prefs.pages.global_start_folder");
+	if !cfg!(desktop) || prefs.stacked(doc) {
+		let ctl = text(
 			doc,
 			prefs,
 			model,
 			sec,
-			&stencil_i18n::tr!("prefs.pages.start_folder"),
+			&label,
 			&hint,
 			"~",
 			|s| s.start_folder.clone(),
 			|s, v| s.start_folder = v,
 		);
+		if remote_host.is_none() {
+			kit::text_suggestions(doc, ctl, super::phone::suggest_folder);
+		}
 		return;
 	}
-	let ctl =
-		super::path_row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.start_folder"), &hint);
+	#[cfg(desktop)]
+	start_folder_picker(doc, prefs, model, sec, &label, &hint);
+}
+
+#[cfg(desktop)]
+fn start_folder_picker(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &mut TernPrefsModel,
+	sec: NodeId,
+	label: &str,
+	hint: &str,
+) {
+	use crate::view::git::pathpick;
+
+	let ctl = super::path_row(doc, prefs, sec, label, hint);
 	let at = super::remote::place_key(doc, prefs, model, ctl, "start_folder");
 	let value = super::remote::settings(model, at).start_folder.clone();
 	let remote_host = model.remote_host;
@@ -432,10 +454,12 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		}
 		// The host's folders, through its daemon, for a remote host's.
 		let source = match (at, remote_host) {
-			(At::Host, Some(host)) => app
-				.session
-				.files_client(host)
-				.map_or_default(crate::browse::Source::Remote),
+			(At::Host, Some(host)) => {
+				let Some(client) = app.session.files_client(host) else {
+					return;
+				};
+				crate::browse::Source::Remote(client)
+			},
 			_ => crate::browse::Source::Local,
 		};
 		let opts = pathpick::Opts {

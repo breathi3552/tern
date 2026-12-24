@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Settings › General calls the computer's default directory Global start folder, separate from the New tabs start in choice
 - Tables in chats have padded cells and give long text a readable width: short columns wrap to two lines first, then the table scrolls sideways
 - Scrolling a chat takes the GPU far less work under the composer and the Latest button, most of all in light themes
 - Chats, menus and Settings scroll with less GPU work on phones, most of all with Qualcomm Adreno graphics
