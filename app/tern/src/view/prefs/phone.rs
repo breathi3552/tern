@@ -258,7 +258,7 @@ pub(super) fn suggest_shell(value: &str) -> Vec<String> {
 }
 
 /// The local subfolders matching `value`.
-pub(super) fn suggest_folder(value: &str) -> Vec<String> {
+pub(in crate::view) fn suggest_folder(value: &str) -> Vec<String> {
 	folders(value, &crate::session::home_dir(), subfolders)
 }
 

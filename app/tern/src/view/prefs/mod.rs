@@ -86,6 +86,7 @@ mod user_fonts;
 use std::path::PathBuf;
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
+pub(super) use phone::suggest_folder;
 pub use remote::At;
 use serde_json::{Value, json};
 #[cfg(native)]
