@@ -147,6 +147,12 @@ start folder…** to edit that session without switching to it. The heading's
 tabs start in** is set to **Start folder**, both use that session's folder
 or, if it has none, its computer's **Global start folder**.
 
+On a phone, open the drawer, tap **…** beside the session name, then
+**Set session start folder...**. Tap a suggestion to fill the field, then
+tap **Done** to save or go back to discard the edit. To follow the default
+again, empty the field and tap **Done**. On a wider tablet, use the folder
+icon in **Switch session...** and confirm with the keyboard's Return key.
+
 For a remote session, choose a folder on the remote computer. It resolves
 relative paths from your home there. Enter `~` for that home, even if the
 computer has a different **Global start folder**. Leave the field empty

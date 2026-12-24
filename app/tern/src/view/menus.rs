@@ -1898,6 +1898,10 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 	use super::git::pathpick;
 
 	close(app);
+	if super::phone::on(app) {
+		super::phone_start_folder::open(app, id);
+		return;
+	}
 	let target = match Target::capture(app, id) {
 		Ok(target) => target,
 		Err(error) => return error.show(app),
@@ -1933,6 +1937,7 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 	app.ui.set_attr(input, "aria-label", label.into_owned());
 	app.ui
 		.set_state(pop, SessionFolder { target, picker, pending: None });
+	app.ui.set_attr(input, "enterkeyhint", "done");
 	// This runs after pathpick's input handler. Enter that selects a
 	// completion never reaches the editor; that selection is only a draft.
 	app.ui.on_event(pop, EventKind::KeyDown, move |doc, ev| {

@@ -477,3 +477,161 @@ fn phone_global_start_folder_suggestions_survive_a_language_change() {
 	choose_policy(&mut session, "Current directory");
 	expect_new_tab_in(&mut session, &current);
 }
+
+const PHONE_FOLDER_ACTION: &str = "[data-key='set-session-start-folder']";
+const PHONE_FOLDER_INPUT: &str = "#tn-ph-session-folder-input";
+const PHONE_FOLDER_DONE: &str = "#tn-ph-session-folder-done";
+const PHONE_FOLDER_SUGGESTION: &str = ".ph-session-folder-suggestion";
+
+#[track_caller]
+fn tap_phone(session: &mut Session<Tern>, selector: &str, text: Option<&str>) {
+	// Drawer and sheet springs run on the harness clock. Tap as soon as the
+	// real control can receive the touch, including during a keyboard resize.
+	for _ in 0..=20 {
+		let ui = &session.app().ui;
+		let at = ui
+			.query_all(selector)
+			.expect("valid selector")
+			.into_iter()
+			.filter(|&node| text.is_none_or(|text| ui.text_content(node) == text))
+			.find_map(|node| {
+				let at = ui.rect_now(node).raw().center();
+				ui.hit_test(at.x, at.y)
+					.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|el| el == node))
+					.then_some(at)
+			});
+		if let Some(at) = at {
+			run(session, &format!("touch tap 1 {} {}", at.x, at.y));
+			return;
+		}
+		run(session, "wait 50");
+	}
+	panic!("could not tap {selector} {text:?}");
+}
+
+fn open_phone_folder(session: &mut Session<Tern>, label: &str) {
+	tap_phone(session, ".ph-menu", None);
+	tap_phone(session, ".dw-space:not(.on) .dw-smore", None);
+	tap_phone(session, PHONE_FOLDER_ACTION, Some(label));
+}
+
+#[track_caller]
+fn expect_phone_folder(session: &mut Session<Tern>, value: &str) {
+	let ui = &session.app().ui;
+	let title = ui.query_all("#ps-title").unwrap()[0];
+	let input = ui.query_all(PHONE_FOLDER_INPUT).unwrap()[0];
+	assert_eq!(ui.text_content(title), "Website");
+	assert_eq!(ui.input_value(input), value);
+}
+
+fn type_phone_folder(session: &mut Session<Tern>, from: &str, to: &str) {
+	tap_phone(session, PHONE_FOLDER_INPUT, None);
+	run(session, &format!("select-text 0 {}", from.len()));
+	run(session, &format!("commit {to:?}"));
+}
+
+#[test]
+fn phone_edits_a_background_sessions_start_folder_without_activating_it() {
+	let root = tempfile::tempdir().expect("test folders");
+	let current = root.path().join("current");
+	let website = root.path().join("website source");
+	let archive = root.path().join("website archive");
+	let global = root.path().join("global now");
+	for dir in [&current, &website, &archive, &global] {
+		std::fs::create_dir(dir).expect("test folder");
+	}
+	let website_path = path_text(&website);
+	let archive_path = path_text(&archive);
+	let global_path = path_text(&global);
+	let prefix = path_text(&root.path().join("website "));
+	let mut session = boot(&current, true);
+	run(&mut session, "home-indicator 34");
+	prefs(&mut session);
+	choose_policy(&mut session, "Start folder");
+	run(&mut session, "prefs close");
+	run(&mut session, "session rename API");
+	let foreground = session.app().session.space;
+	let foreground_pane = session.app().session.focus_id();
+	run(&mut session, "session new Website");
+	let target = session.app().session.space;
+	run(&mut session, "session switch API");
+
+	open_phone_folder(&mut session, SET_SESSION_FOLDER);
+	expect_phone_folder(&mut session, "");
+	tap_phone(&mut session, PHONE_FOLDER_INPUT, None);
+	run(&mut session, "home-indicator 0");
+	run(&mut session, "size 390 470 1");
+	run(&mut session, &format!("commit {prefix:?}"));
+	{
+		let ui = &session.app().ui;
+		let suggestions = ui.query_all(PHONE_FOLDER_SUGGESTION).unwrap();
+		assert!(
+			suggestions
+				.iter()
+				.any(|&row| ui.text_content(row) == website_path)
+		);
+		assert!(
+			suggestions
+				.iter()
+				.any(|&row| ui.text_content(row) == archive_path)
+		);
+	}
+	run(&mut session, r#"commit "s""#);
+	{
+		let ui = &session.app().ui;
+		assert!(
+			ui.query_all(PHONE_FOLDER_SUGGESTION)
+				.unwrap()
+				.into_iter()
+				.all(|row| ui.text_content(row) != archive_path),
+			"the typed prefix narrows suggestions"
+		);
+	}
+	tap_phone(&mut session, PHONE_FOLDER_SUGGESTION, Some(&website_path));
+	expect_phone_folder(&mut session, &website_path);
+	tap_phone(&mut session, PHONE_FOLDER_DONE, Some("Done"));
+	assert_eq!(session.app().session.space, foreground);
+	assert_eq!(session.app().session.focus_id(), foreground_pane);
+	run(&mut session, "size 390 844 1");
+	run(&mut session, "home-indicator 34");
+
+	let action_fr = "Définir le dossier de démarrage de la session…";
+	run(&mut session, "locale fr");
+	open_phone_folder(&mut session, action_fr);
+	expect_phone_folder(&mut session, &website_path);
+	type_phone_folder(&mut session, &website_path, &format!("{prefix}a"));
+	tap_phone(&mut session, PHONE_FOLDER_SUGGESTION, Some(&archive_path));
+	expect_phone_folder(&mut session, &archive_path);
+	tap_phone(&mut session, "#ps-back", None);
+	tap_phone(&mut session, PHONE_FOLDER_ACTION, Some(action_fr));
+	expect_phone_folder(&mut session, &website_path);
+	assert_eq!(session.app().session.space, foreground);
+	tap_phone(&mut session, PHONE_FOLDER_DONE, Some("Terminer"));
+
+	tap_phone(&mut session, ".ph-menu", None);
+	tap_phone(&mut session, ".dw-space:not(.on) .dw-sadd", None);
+	expect_focused_dir(&mut session, &website);
+	assert_eq!(session.app().session.space, target);
+
+	run(&mut session, "locale en");
+	prefs(&mut session);
+	click(&mut session, ".pf-row[aria-label^='Global start folder']", None);
+	tap_phone(&mut session, ".pf-edit .pf-in", None);
+	run(&mut session, &format!("commit {global_path:?}"));
+	tap_phone(&mut session, ".pf-edit .pf-pick-s", Some(&global_path));
+	run(&mut session, "prefs close");
+	run(&mut session, "session switch API");
+
+	open_phone_folder(&mut session, SET_SESSION_FOLDER);
+	expect_phone_folder(&mut session, &website_path);
+	type_phone_folder(&mut session, &website_path, "   ");
+	tap_phone(&mut session, PHONE_FOLDER_DONE, Some("Done"));
+	assert_eq!(session.app().session.space, foreground);
+	open_phone_folder(&mut session, SET_SESSION_FOLDER);
+	expect_phone_folder(&mut session, "");
+	tap_phone(&mut session, PHONE_FOLDER_DONE, Some("Done"));
+	tap_phone(&mut session, ".ph-menu", None);
+	tap_phone(&mut session, ".dw-space:not(.on) .dw-sadd", None);
+	expect_focused_dir(&mut session, &global);
+	assert_eq!(session.app().session.space, target);
+}
