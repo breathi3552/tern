@@ -177,9 +177,16 @@ fn choose_sidebar_action(session: &mut Session<Tern>, head: &str, label: &str) {
 
 fn open_sidebar_folder(session: &mut Session<Tern>, head: &str, name: &str, value: &str) {
 	choose_sidebar_action(session, head, SET_SESSION_FOLDER);
+	expect_folder_editor(session, name, value);
+}
+
+#[track_caller]
+fn expect_folder_editor(session: &mut Session<Tern>, name: &str, value: &str) {
 	let ui = &session.app().ui;
 	let editor = ".tn-session-start-folder:not(.closing)";
-	let caption = ui.query_all(&format!("{editor} .pp-caption")).unwrap()[0];
+	let captions = ui.query_all(&format!("{editor} .pp-caption")).unwrap();
+	assert_eq!(captions.len(), 1, "one editor for {name}, reading {value:?}");
+	let caption = captions[0];
 	let input = ui.query_all(&format!("{editor} input")).unwrap()[0];
 	assert_eq!(ui.text_content(caption), name);
 	assert_eq!(ui.focused(), Some(input), "the directory field takes keyboard focus");
@@ -288,6 +295,127 @@ fn inactive_sidebar_session_edits_and_launches_use_the_row_target() {
 	run(&mut session, "key Escape");
 	open_sidebar_folder(&mut session, ACTIVE_SESSION_HEAD, "primary", &active_path);
 	run(&mut session, "key Escape");
+}
+
+#[test]
+fn switcher_folder_actions_edit_the_selected_session_without_activating_it() {
+	const TARGET: &str = "Website release workspace";
+	const ROW: &str = ".tn-pl-item[aria-selected=true]";
+	const RENAME: &str = ".tn-rename:not(.tn-session-start-folder):not(.closing) input";
+	const FOLDER: &str = ".tn-session-start-folder:not(.closing)";
+	let root = tempfile::tempdir().unwrap();
+	let target_dir = root.path().join("website project");
+	std::fs::create_dir(&target_dir).unwrap();
+	let target_path = path_text(&target_dir);
+	let mut session = boot(root.path(), false);
+	prefs(&mut session);
+	choose_policy(&mut session, "Start folder");
+	run(&mut session, "prefs close");
+	run(&mut session, "session rename primary");
+	let primary = session.app().session.space;
+	let primary_pane = session.app().session.focus_id();
+	run(&mut session, &format!("session new {TARGET:?}"));
+	let target = session.app().session.space;
+	run(&mut session, "session switch primary");
+
+	let assert_selected = |session: &mut Session<Tern>, query_focus: Option<NodeId>| {
+		let app = session.app();
+		assert_eq!(app.session.space, primary, "editing never activates the selected session");
+		assert_eq!(app.session.focus_id(), primary_pane);
+		assert_eq!(app.ui.focused(), query_focus, "keyboard focus returns to the palette query");
+		assert_eq!(
+			app.ui
+				.input_value(query_focus.expect("the palette query has focus")),
+			TARGET
+		);
+		let label = app.ui.query_all(&format!("{ROW} .ck-label")).unwrap()[0];
+		assert!(app.ui.text_content(label).starts_with(TARGET), "the same session stays selected");
+		assert!(app.ui.query_all(FOLDER).unwrap().is_empty());
+	};
+	let click_folder = |session: &mut Session<Tern>| {
+		// Click the final row position, not the palette's entry transform.
+		run(session, "wait 300");
+		click(session, &format!("{ROW} [aria-label='{SET_SESSION_FOLDER}']"), None);
+	};
+
+	run(&mut session, "sessions");
+	run(&mut session, &format!("type {TARGET:?}"));
+	let query_focus = session.app().ui.focused();
+	assert_selected(&mut session, query_focus);
+	run(&mut session, "key F2");
+	let rename = session.app().ui.query_all(RENAME).unwrap()[0];
+	run(&mut session, "key F3");
+	assert_eq!(session.app().ui.focused(), Some(rename), "F3 leaves the rename field alone");
+	assert!(session.app().ui.query_all(FOLDER).unwrap().is_empty());
+	run(&mut session, "key Escape");
+	assert_selected(&mut session, query_focus);
+
+	run(&mut session, "key F3");
+	expect_folder_editor(&mut session, TARGET, "");
+	replace_folder_draft(&mut session, &target_path);
+	run(&mut session, "key Enter");
+	assert_selected(&mut session, query_focus);
+	click_folder(&mut session);
+	expect_folder_editor(&mut session, TARGET, &target_path);
+	run(&mut session, "key Meta+a");
+	run(&mut session, "key Backspace");
+	run(&mut session, "key Escape");
+	assert_selected(&mut session, query_focus);
+	run(&mut session, "key Enter");
+	assert_eq!(session.app().session.space, target);
+	run(&mut session, "tab new");
+	expect_focused_dir(&mut session, &target_dir);
+
+	run(&mut session, "session switch primary");
+	run(&mut session, &format!("palette {TARGET:?}"));
+	let query_focus = session.app().ui.focused();
+	assert_selected(&mut session, query_focus);
+	click_folder(&mut session);
+	expect_folder_editor(&mut session, TARGET, &target_path);
+	run(&mut session, "key Meta+a");
+	run(&mut session, "key Backspace");
+	run(&mut session, "key Enter");
+	assert_selected(&mut session, query_focus);
+	run(&mut session, "wait 300"); // Let the previous popover finish dismissing.
+	run(&mut session, "key F3");
+	expect_folder_editor(&mut session, TARGET, "");
+	run(&mut session, "key Escape");
+	assert_selected(&mut session, query_focus);
+	run(&mut session, "key Enter");
+	assert_eq!(session.app().session.space, target);
+	run(&mut session, "tab new");
+	expect_focused_dir(&mut session, root.path());
+
+	run(&mut session, "sessions");
+	run(&mut session, "type \"primary\"");
+	run(&mut session, "key F3");
+	expect_folder_editor(&mut session, "primary", "");
+	run(&mut session, "key Escape");
+	run(&mut session, "key Escape");
+	for (query, has_selection) in [("> New tab", true), ("> not-a-real-command-qzx", false)] {
+		run(&mut session, &format!("palette {query:?}"));
+		let query_focus = session.app().ui.focused();
+		assert_eq!(!session.app().ui.query_all(ROW).unwrap().is_empty(), has_selection);
+		run(&mut session, "key F3");
+		assert_eq!(session.app().ui.focused(), query_focus);
+		assert!(session.app().ui.query_all(FOLDER).unwrap().is_empty());
+		run(&mut session, "key Escape");
+	}
+
+	// F3 is Find Next on PCs; Apple has a different find shortcut.
+	if !cfg!(target_os = "macos") {
+		run(&mut session, "ready");
+		run(&mut session, r#"run "echo f3needle f3needle f3needle" done"#);
+		run(&mut session, "find f3needle");
+		// The terminal owns Find Next; the query field keeps its editing keys.
+		run(&mut session, "click .tn-pane.on");
+		let (_, hits, current, _) = tern::view::find::state(session.app()).unwrap();
+		assert!(hits >= 2);
+		let current = current.expect("a current search match");
+		run(&mut session, "key F3");
+		let (_, _, next, _) = tern::view::find::state(session.app()).unwrap();
+		assert_ne!(next.expect("F3 keeps a current match"), current);
+	}
 }
 
 #[test]
