@@ -138,6 +138,9 @@ impl Reaction for Phone {
 	fn react(app: &mut Tern, owner: NodeId, _: &(), change: Change) {
 		present_hello(app, owner);
 		super::phone_watch::sync(app);
+		if change == Change::Full {
+			super::phone_start_folder::sync_browse(app);
+		}
 		// A screen update can change the focused terminal's dock or
 		// full-screen mode without moving focus (also on a tablet).
 		if change == Change::Screens && client(app) {
@@ -1748,8 +1751,13 @@ fn show_tab(app: &mut Tern, index: usize) {
 
 /// Closes the drawer on a new tab in session `id`.
 fn new_tab_in(app: &mut Tern, id: u64) {
+	if app.session.space_of(id).is_none() {
+		return;
+	}
 	close(app);
-	app.session.switch_space(id);
+	if id != app.session.space {
+		app.session.switch_space(id);
+	}
 	Command::NewTab.run(app);
 }
 

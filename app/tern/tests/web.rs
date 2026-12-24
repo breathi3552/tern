@@ -432,6 +432,7 @@ fn the_api_scripts_what_windows_show_and_pushes_events() {
 		plugin:    None,
 		limits:    None,
 		reopens:   None,
+		folder_of: None,
 	});
 	window.publish(
 		json!({
@@ -533,6 +534,7 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 		plugin:    None,
 		limits:    None,
 		reopens:   None,
+		folder_of: None,
 	}));
 	let mut output = Vec::new();
 	let deadline = Instant::now() + Duration::from_secs(20);

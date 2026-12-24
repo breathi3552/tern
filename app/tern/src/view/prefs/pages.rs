@@ -394,26 +394,31 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 	}
 }
 
-/// General › Tabs and splits › Start folder: this machine's folder for
-/// windows, sessions and tabs with nothing to inherit
-/// ([`settings::Settings::start_folder`]), a field with the path picker's
-/// drop-down of folders; on the phone's stacked sheet, a text row pushing
-/// its editor, which suggests folders ([`super::phone::suggest`]).
+/// General › Tabs and splits › Global start folder: the host's default folder
+/// ([`settings::Settings::start_folder`]). The desktop build also uses
+/// its existing text editor when running with stacked settings.
 #[cfg(desktop)]
 fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec: NodeId) {
 	use crate::view::git::pathpick;
 
-	let hint = stencil_i18n::tr!(
-		"prefs.pages.where_new_windows_and_sessions_on_host",
-		host = hosts::this_machine().as_ref()
-	);
+	let remote_host = model.remote_host;
+	let host = remote_host.and_then(|id| model.hosts.iter().find(|host| host.id == id));
+
+	let host = if let Some(host) = host {
+		std::borrow::Cow::Borrowed(host.name.as_str())
+	} else {
+		hosts::this_machine()
+	};
+	let hint =
+		stencil_i18n::tr!("prefs.pages.where_new_windows_and_sessions_on_host", host = host.as_ref());
+	let label = stencil_i18n::tr!("prefs.pages.global_start_folder");
 	if prefs.stacked(doc) {
 		text(
 			doc,
 			prefs,
 			model,
 			sec,
-			&stencil_i18n::tr!("prefs.pages.start_folder"),
+			&label,
 			&hint,
 			"~",
 			|s| s.start_folder.clone(),
@@ -421,21 +426,21 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		);
 		return;
 	}
-	let ctl =
-		super::path_row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.start_folder"), &hint);
+	let ctl = super::path_row(doc, prefs, sec, &label, &hint);
 	let at = super::remote::place_key(doc, prefs, model, ctl, "start_folder");
 	let value = super::remote::settings(model, at).start_folder.clone();
-	let remote_host = model.remote_host;
 	crate::view::defer(doc, move |app| {
 		if !app.ui.contains(ctl) {
 			return;
 		}
 		// The host's folders, through its daemon, for a remote host's.
 		let source = match (at, remote_host) {
-			(At::Host, Some(host)) => app
-				.session
-				.files_client(host)
-				.map_or_default(crate::browse::Source::Remote),
+			(At::Host, Some(host)) => {
+				let Some(client) = app.session.files_client(host) else {
+					return;
+				};
+				crate::browse::Source::Remote(client)
+			},
 			_ => crate::browse::Source::Local,
 		};
 		let opts = pathpick::Opts {

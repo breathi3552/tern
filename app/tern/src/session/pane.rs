@@ -166,6 +166,8 @@ pub struct Pane {
 	pub term:                 Option<Terminal>,
 	/// Where it works ([`WorkDir`]).
 	pub dir:                  WorkDir,
+	/// Host session to consult on first launch (including a deferred chooser).
+	pub(super) folder_of:     Option<u64>,
 	/// The title the program set (OSC 0/2), empty when none. The running
 	/// command's first surface clears it: until then it is the shell's.
 	pub title:                String,
@@ -962,6 +964,7 @@ impl HibernatedMeta {
 
 /// Where a pane works: its directory, the host that reported it, and
 /// whether its shell did.
+#[derive(Clone)]
 pub struct WorkDir {
 	/// The working directory: where it started, then what the shell reports
 	/// (OSC 7), or, with no shell reporting it (an agent), where its daemon
@@ -1155,6 +1158,7 @@ impl Pane {
 			},
 			term: None,
 			dir: WorkDir { path: cwd, host: None, reported: false },
+			folder_of: None,
 			title: String::new(),
 			surfaced: false,
 			exited: None,

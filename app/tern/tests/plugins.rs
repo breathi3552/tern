@@ -200,6 +200,7 @@ fn pane(pane: u64, program: &str, args: &[&str]) -> Spawn {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	}
 }
 

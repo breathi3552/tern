@@ -31,7 +31,7 @@ use crate::{
 pub struct New {
 	/// The block lands in this tab (In tab) rather than a tab of its own.
 	in_tab: bool,
-	/// The folder it starts in (`None`: the focused pane's).
+	/// An explicit starting folder; `None` leaves each tile's default intact.
 	dir:    Option<PathBuf>,
 	/// The sheet's first page, whose scope bar tracks the choices.
 	page:   NodeId,
@@ -82,8 +82,7 @@ fn show(app: &mut Tern, in_tab: bool) {
 	);
 }
 
-/// The folder a new block starts in: the chosen one, else the focused
-/// pane's.
+/// The folder shown in the sheet: the chosen one, else the focused pane's.
 fn folder(app: &Tern) -> PathBuf {
 	app.phone_ui
 		.bar
@@ -124,14 +123,15 @@ fn scope_bar(app: &mut Tern) {
 fn fill(app: &mut Tern) {
 	scope_bar(app);
 	let page = app.phone_ui.bar.new.page;
+	let space = app.session.space;
 	let git = git_line(app);
 	let agent = app.session.settings.agent_command.trim().to_owned();
 	let ui = &mut app.ui;
-	ui.on_action::<NewAction>(page, |doc, &action| {
+	ui.on_action::<NewAction>(page, move |doc, &action| {
 		super::defer(doc, move |app| match action {
 			NewAction::PickFolder => pick_folder(app),
 			NewAction::Place(in_tab) => choose_place(app, in_tab),
-			NewAction::Create(kind) => create(app, kind),
+			NewAction::Create(kind) => create(app, space, kind),
 		});
 		true
 	});
@@ -292,7 +292,11 @@ fn pick_folder(app: &mut Tern) {
 }
 
 /// Creates `kind` where the choices say; the sheet drops first.
-fn create(app: &mut Tern, kind: Kind) {
+fn create(app: &mut Tern, space: u64, kind: Kind) {
+	if matches!(kind, Kind::Terminal) && space != app.session.space {
+		phone_sheet::close(app);
+		return;
+	}
 	let in_tab = app.phone_ui.bar.new.in_tab;
 	let dir = app.phone_ui.bar.new.dir.take();
 	phone_sheet::close(app);
@@ -321,8 +325,14 @@ fn launch(app: &mut Tern, dir: Option<PathBuf>, command: Option<String>, in_tab:
 	if let Some(focus) = s.focus_id().filter(|_| in_tab) {
 		s.split_at(focus, Dir::Right, launch);
 	} else {
+		let implicit_terminal = !in_tab && launch.cwd.is_none() && launch.command.is_none();
 		s.nav.landing = Landing::Tab;
-		s.new_tab_with(launch);
+		// The Terminal tile opens a shell, not the configured chooser.
+		if implicit_terminal {
+			s.new_tab_terminal();
+		} else {
+			s.new_tab_with(launch);
+		}
 		s.nav.landing = Landing::Beside;
 	}
 	app.render();

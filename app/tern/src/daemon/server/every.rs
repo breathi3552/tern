@@ -305,7 +305,7 @@ impl Daemon {
 	/// the other windows showing every window hear the result. Returns the
 	/// revision of the structures together now ([`Windows::every`]).
 	pub(super) fn relay_every(&mut self, by: u64, json: &str) -> u64 {
-		let mine: Structure = match serde_json::from_str(json) {
+		let mut mine: Structure = match serde_json::from_str(json) {
 			Ok(mine) => mine,
 			Err(error) => {
 				tracing::warn!(client = by, %error, "a structure of every window does not read");
@@ -320,6 +320,23 @@ impl Daemon {
 			.windows
 			.reorder(mine.spaces.iter().map(|space| space.id).collect());
 		let parts = self.window_structures();
+		if self.legacy_layout_writer(by) {
+			let folders: HashMap<_, _> = parts
+				.iter()
+				.flat_map(|(_, layout)| &layout.spaces)
+				.filter_map(|space| {
+					let folder = space.start_folder.as_deref()?;
+					(!space.key.is_empty()).then_some(((space.id, space.key.as_str()), folder))
+				})
+				.collect();
+			for space in &mut mine.spaces {
+				if let Some(&folder) = folders.get(&(space.id, space.key.as_str()))
+					&& space.start_folder.as_deref() != Some(folder)
+				{
+					space.start_folder = Some(folder.to_owned());
+				}
+			}
+		}
 		let home = parts
 			.first()
 			.map_or_else(|| self.window_of(by), |(key, _)| key.clone());

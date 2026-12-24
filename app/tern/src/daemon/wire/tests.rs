@@ -123,6 +123,7 @@ fn every_message_round_trips_through_a_frame() {
 				limits: Limits { cpus: NonZeroU16::new(3), memory_mib: NonZeroU32::new(4096) },
 			}),
 			reopens:   None,
+			folder_of: None,
 		}),
 		Request::Spawn(Spawn {
 			pane:      8,
@@ -144,6 +145,7 @@ fn every_message_round_trips_through_a_frame() {
 				limits: Limits { cpus: None, memory_mib: NonZeroU32::new(512) },
 			}),
 			reopens:   None,
+			folder_of: None,
 		}),
 		Request::Spawn(Spawn {
 			pane:      9,
@@ -158,6 +160,7 @@ fn every_message_round_trips_through_a_frame() {
 			plugin:    Some(PluginLaunch::default()),
 			limits:    None,
 			reopens:   None,
+			folder_of: None,
 		}),
 		Request::Input { pane: 7, bytes: Bytes::from_static(b"ls\r\x1b[A") },
 		Request::Resize { pane: 7, cols: 120, rows: 40, width: 960, height: 640 },
@@ -1433,6 +1436,22 @@ fn themes_round_trip_and_a_spawn_without_one_takes_the_daemons() {
 	assert_eq!(Theme::try_from(short), Err(DecodeError::Malformed));
 	let spawn = pb::Spawn { pane: 1, theme: None, ..Default::default() };
 	assert_eq!(Spawn::try_from(spawn).map(|s| s.theme), Ok(None));
+}
+
+#[test]
+fn spawn_session_folder_is_optional_on_the_wire() {
+	// Field 13 carries the host-local Session ID. Old frames omit it.
+	for (bytes, cwd, folder) in [
+		(&b"\x12\x08\x08\x01\x12\x04/tmp"[..], "/tmp", None),
+		(&b"\x12\x07\x08\x01\x12\x01~\x68\x2a"[..], "~", Some(42)),
+	] {
+		let Ok(Request::Spawn(spawn)) = Request::decode(Bytes::from_static(bytes)) else {
+			panic!("expected a Spawn frame");
+		};
+		assert_eq!(spawn.cwd, cwd);
+		assert_eq!(spawn.folder_of, folder);
+		assert_eq!(Request::Spawn(spawn).encode().as_slice(), bytes);
+	}
 }
 
 #[test]

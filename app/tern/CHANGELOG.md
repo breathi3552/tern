@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Session start folder**: give a session its own folder to use instead of the computer’s Global start folder.
+
 ## 1.0.4
 
 ### Added

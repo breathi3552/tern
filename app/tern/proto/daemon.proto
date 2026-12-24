@@ -248,6 +248,9 @@ message Spawn {
   // ran. Unset, or a block the daemon no longer keeps: the program afresh,
   // as a daemon before those levels starts it.
   optional uint64 reopens = 12;
+  // The target host's local Session id whose saved Start folder to use
+  // (protocol 99). When set, cwd is "~", the host default for older daemons.
+  optional uint64 folder_of = 13;
 }
 
 // What a window asks the daemon.

@@ -2558,8 +2558,16 @@ impl Daemon {
 					self.tell_viewers();
 				}
 			},
-			Request::Spawn(spawn) => {
+			Request::Spawn(mut spawn) => {
 				self.spend(from);
+				if let Some(session) = spawn.folder_of {
+					let cwd = Settings::start_folder_for(
+						self.session_start_folder(from, session).as_deref(),
+						&crate::session::home_dir(),
+						|| Settings::load().start_folder_dir(),
+					);
+					spawn.cwd = cwd.to_string_lossy().into_owned();
+				}
 				self.spawn(from, &spawn, false, 0);
 			},
 			Request::RestartPane { id, spawn } => {
@@ -4220,18 +4228,11 @@ impl Daemon {
 			(spawn.program.clone(), spawn.args.clone())
 		};
 		let sandbox = crate::limits::confine(spawn.limits.as_ref(), &self.socket.to_string_lossy())?;
-		// A window cannot know a remote home: a bare `~` (a window's
-		// "nothing to inherit" on another machine) is this machine's start
-		// folder, `~/…` expands here, and a directory that is gone starts
-		// the program at home.
-		let asked = if spawn.cwd == "~" {
+		let mut cwd = spawn_cwd(if spawn.cwd == "~" {
 			settings.start_folder_dir()
 		} else {
 			expand_home(&spawn.cwd)
-		};
-		let mut cwd = Some(asked)
-			.filter(|dir| dir.is_dir())
-			.unwrap_or_else(crate::session::home_dir);
+		});
 		let mut env = vec![
 			(String::from(IDENTITY_ENV), identity.to_env()),
 			(String::from(PANE_ENV), spawn.pane.to_string()),
@@ -4325,6 +4326,15 @@ impl Daemon {
 		self.dress(term.screen_mut());
 		term.screen_mut().set_tmux_control(true);
 		Ok(Spawned { term, program, args, cwd })
+	}
+}
+
+/// Falls back to the current user's home if the launch directory is gone.
+fn spawn_cwd(dir: PathBuf) -> PathBuf {
+	if dir.is_dir() {
+		dir
+	} else {
+		crate::session::home_dir()
 	}
 }
 

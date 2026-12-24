@@ -182,8 +182,8 @@
 			}
 		}
 	}
-	/* a session row's rename and close buttons and a remote host row's Disconnect (palette.rs
-   space_buttons, host_buttons): out of sight until the row is selected, by the pointer or the keys */
+	/* Session actions (rename, start folder, close) and host Disconnect keep their space
+	   so long titles ellipsize instead of covering buttons when a row is selected or hovered. */
 	.tn-pl-acts {
 		flex: none;
 		display: flex;
@@ -793,6 +793,85 @@
 /* the pointer on an offer takes the plate from the field */
 .tn-rename:has(.tn-rename-offer:hover) .tn-rename-row.sel {
 	background: none;
+}
+
+/* The same anchored editor with a draft path field and directory offers. */
+.tn-rename.tn-session-start-folder {
+	width: 360px;
+	max-width: calc(100vw - 16px);
+	.pp .pp-field {
+		height: 28px;
+		gap: 8px;
+		padding: 0 9px;
+		border-radius: 7px;
+		background: var(--row-cur);
+		box-shadow: none;
+		> .ico {
+			width: 15px;
+			height: 15px;
+			color: var(--t3);
+		}
+		input {
+			font-size: 13px;
+			&::placeholder {
+				color: var(--t3);
+				font-style: italic;
+			}
+		}
+	}
+	.pp-caption {
+		flex: none;
+		max-width: 40%;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		font-size: 13px;
+		color: var(--t3);
+	}
+	.pp .pp-git {
+		display: none;
+	}
+	.pp.inline .pp-pop {
+		margin-top: 4px;
+		border-radius: 0;
+		background: transparent;
+		box-shadow: none;
+	}
+	.pp .pp-here {
+		display: none;
+	}
+	.pp.inline .pp-list {
+		max-height: min(156px, 40vh);
+		padding: 0;
+	}
+	.pp-completion .ck-sub {
+		display: none;
+	}
+}
+
+html.tn-touch:not(.tn-phone) .tn-rename.tn-session-start-folder {
+	--folder-touch-height: max(44px, calc(44px / var(--tn-zoom, 1)));
+	.pp .pp-field {
+		height: var(--folder-touch-height);
+		> div.fld {
+			height: 100%;
+		}
+		input {
+			height: 100%;
+		}
+	}
+	/* Keep a single scroll viewport, with room for five whole touch rows. */
+	.pp.inline .pp-list {
+		max-height: min(calc(5 * var(--folder-touch-height)), 40vh);
+	}
+	.pp-completion .cmpl-list {
+		max-height: none;
+		overflow: visible;
+		padding: 0;
+	}
+	.pp-completion .pp-item {
+		min-height: var(--folder-touch-height);
+	}
 }
 
 /* ---------- image lightbox (lightbox.rs): the image over a dark scrim, a quiet bar on

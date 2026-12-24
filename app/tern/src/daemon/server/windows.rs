@@ -303,21 +303,65 @@ pub(super) fn shows_remote(layout: &str) -> bool {
 
 /// Whether structure `layout` holds sessions its user kept without any
 /// block in them (`crate::session::attach::SavedSpace`): more than one
-/// (Close empty sessions is off), or one that is locked or has a note. A
-/// window that closed its last block keeps one empty session and none of
-/// that.
+/// (Close empty sessions is off), or one that is locked, has a note, or
+/// has its own Start folder. A window that closed its last block with
+/// none of these keeps just a default empty session.
 pub(super) fn keeps_sessions(layout: &str) -> bool {
-	let Ok(value) = serde_json::from_str::<serde_json::Value>(layout) else {
-		return false;
-	};
-	let Some(spaces) = value.get("spaces").and_then(serde_json::Value::as_array) else {
-		return false;
-	};
+	let spaces = saved_spaces(layout);
 	spaces.len() > 1
-		|| spaces.iter().any(|space| {
-			space.get("locked").and_then(serde_json::Value::as_bool) == Some(true)
-				|| space.get("note").is_some_and(|note| !note.is_null())
+		|| spaces.iter().any(|s| {
+			s.locked
+				|| s.note.is_some()
+				|| s
+					.start_folder
+					.as_deref()
+					.is_some_and(|p| !p.trim().is_empty())
 		})
+}
+
+/// Read the session list without decoding tabs, panes or their contents.
+fn saved_spaces(layout: &str) -> Vec<crate::session::attach::SavedSpace> {
+	#[derive(serde::Deserialize)]
+	struct Saved {
+		spaces: Vec<crate::session::attach::SavedSpace>,
+	}
+	serde_json::from_str::<Saved>(layout).map_or_default(|s| s.spaces)
+}
+
+/// Older windows rewrite an opaque layout and drop fields they don't read.
+/// Keep only the folders of sessions still present under the same id and
+/// key, without interpreting (and possibly dropping) unrelated layout data.
+fn restore_legacy_folders(kept: &str, incoming: &str) -> Option<String> {
+	use serde_json::Value;
+
+	fn identity(space: &Value) -> Option<(u64, &str)> {
+		let key = space["key"].as_str()?;
+		(!key.is_empty()).then_some((space["id"].as_u64()?, key))
+	}
+
+	if !kept.contains("\"start_folder\"") {
+		return None;
+	}
+	let kept: Value = serde_json::from_str(kept).ok()?;
+	let spaces = kept["spaces"].as_array()?;
+	let folders: HashMap<_, _> = spaces
+		.iter()
+		.filter_map(|space| Some((identity(space)?, space["start_folder"].as_str()?)))
+		.collect();
+	if folders.is_empty() {
+		return None;
+	}
+	let mut layout: Value = serde_json::from_str(incoming).ok()?;
+	let mut changed = false;
+	for space in layout.get_mut("spaces")?.as_array_mut()? {
+		if let Some(&folder) = identity(space).and_then(|id| folders.get(&id))
+			&& space.get("start_folder").and_then(Value::as_str) != Some(folder)
+		{
+			space["start_folder"] = Value::String(folder.to_owned());
+			changed = true;
+		}
+	}
+	changed.then(|| layout.to_string())
 }
 
 /// The first window's structure `layout` with `"windows"`: the keys of
@@ -862,6 +906,19 @@ impl Daemon {
 			.map_or_default(|c| c.key.window.clone())
 	}
 
+	/// An aggregate window may launch into any of its visible sessions.
+	pub(super) fn session_start_folder(&self, from: u64, session: u64) -> Option<String> {
+		let key = &self.clients.get(&from)?.key;
+		self
+			.windows
+			.layouts
+			.iter()
+			.filter(|(window, _)| key.sees(window))
+			.flat_map(|(_, layout)| saved_spaces(layout))
+			.find(|s| s.id == session)?
+			.start_folder
+	}
+
 	/// Whether client `from` may set the host's default theme, surface
 	/// settings, scrollback, prompt config and preview: any but a window on
 	/// another machine ([`ClientKind::Remote`]), which may only while none
@@ -1032,11 +1089,29 @@ impl Daemon {
 		}
 	}
 
+	/// Whether layout writes from `id` can omit folders they do not know.
+	pub(super) fn legacy_layout_writer(&self, id: u64) -> bool {
+		self
+			.clients
+			.get(&id)
+			.is_some_and(|client| client.conn.version < wire::SESSION_START_FOLDER_LEVEL)
+	}
+
 	/// Adopts structure `json` client `by` made for window key `window`, as
 	/// [`Daemon::relay_key`] does, and tells the windows showing every
 	/// window the structures together when it is a window's key. Returns
 	/// the key's revision now ([`Daemon::revision_of`]).
 	pub(super) fn relay_layout(&mut self, by: u64, window: String, json: String) -> u64 {
+		let json = if self.legacy_layout_writer(by) {
+			self
+				.windows
+				.layouts
+				.get(&window)
+				.and_then(|kept| restore_legacy_folders(kept, &json))
+				.unwrap_or(json)
+		} else {
+			json
+		};
 		let every = window_key(&window);
 		if every {
 			self.follow_reveal(&json);
