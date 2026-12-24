@@ -137,6 +137,12 @@ then press Enter to save. Esc discards the edit. Clear the field and press
 Enter to follow the computer's **Global start folder** again. This changes
 only which folder Tern uses for **Start folder**, not when it uses it.
 
+With side tabs, right-click a session heading and choose **Set session
+start folder…** to edit that session without switching to it. The heading's
+**+** and its **New tab** menu item open a tab in that session. When **New
+tabs start in** is set to **Start folder**, both use that session's folder
+or, if it has none, its computer's **Global start folder**.
+
 The folder stays with the session across renames and restarts, even if
 you keep the session empty. Restoring a tab doesn't change its directory.
 Deleting the session also removes its start folder setting; a new session

@@ -1463,7 +1463,7 @@ fn session_lock(app: &Tern, space: u64) -> MenuItem {
 }
 
 /// The menu of session `space`'s head `head` in the vertical tab list:
-/// rename, a new tab in it, lock and close, about that session without
+/// edits, a new tab, lock and close are about that session without
 /// switching to it (but for New tab, which shows the tab it makes).
 pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 	if app.session.space_of(space).is_none() {
@@ -1474,16 +1474,23 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 			.lead(command.icon())
 			.sub(keycaps(command))
 	};
-	let items = vec![
-		row(Command::RenameSession).on_click(move |doc: &mut Document| {
-			super::defer(doc, move |app| rename_session(app, space, head));
-		}),
+	let mut items = vec![row(Command::RenameSession).on_click(move |doc: &mut Document| {
+		super::defer(doc, move |app| rename_session(app, space, head));
+	})];
+	if host_of(space) == LOCAL {
+		items.push(row(Command::SetSessionStartFolder).on_click(move |doc: &mut Document| {
+			super::defer(doc, move |app| edit_session_start_folder(app, space, head));
+		}));
+	}
+	items.extend([
 		row(Command::NewTab).on_click(move |doc: &mut Document| {
 			super::defer(doc, move |app| {
 				if space != app.session.space {
 					app.session.switch_space(space);
 				}
-				Command::NewTab.run(app);
+				if space == app.session.space {
+					Command::NewTab.run(app);
+				}
 			});
 		}),
 		MenuItem::separator(),
@@ -1493,7 +1500,7 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 				guard::close(app, guard::Target::Space(space));
 			});
 		}),
-	];
+	]);
 	open_at(app, x, y, items);
 }
 

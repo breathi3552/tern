@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use stencil_harness::{Session, Viewport};
-use stencil_ui::ScrollBlock;
+use stencil_ui::{NodeId, ScrollBlock};
 use tern::view::Tern;
 
 fn run(session: &mut Session<Tern>, line: &str) {
@@ -43,6 +43,11 @@ fn click(session: &mut Session<Tern>, selector: &str, text: Option<&str>) {
 		.into_iter()
 		.find(|&node| text.is_none_or(|text| ui.text_content(node) == text))
 		.unwrap_or_else(|| panic!("missing {selector} {text:?}"));
+	click_node(session, node);
+}
+
+fn click_node(session: &mut Session<Tern>, node: NodeId) {
+	let ui = &mut session.app().ui;
 	ui.scroll_into_view(node, ScrollBlock::Nearest);
 	let at = ui.rect(node).raw().center();
 	run(session, &format!("click {} {}", at.x, at.y));
@@ -141,6 +146,148 @@ fn a_session_override_changes_both_new_tab_actions_until_cleared() {
 	run(&mut session, "key Enter");
 	run(&mut session, "click .tb-add");
 	expect_focused_dir(&mut session, root.path());
+}
+
+const ACTIVE_SESSION_HEAD: &str = ".tn-vt .g-sp-cur .nav-head";
+const INACTIVE_SESSION_HEAD: &str = ".tn-vt .g-sp .nav-head";
+const SET_SESSION_FOLDER: &str = "Set session start folder…";
+
+fn choose_sidebar_action(session: &mut Session<Tern>, head: &str, label: &str) {
+	run(session, &format!("click {head:?} right"));
+	run(session, "ready");
+	let ui = &session.app().ui;
+	let items = ui
+		.query_all("[role=menu]:not(.closing) > [role=menuitem]")
+		.unwrap();
+	// Menu rows can have keycaps after the visible action label.
+	let at = items
+		.iter()
+		.position(|&item| ui.text_content(item).starts_with(label))
+		.unwrap_or_else(|| panic!("missing sidebar action {label}"));
+	if label == SET_SESSION_FOLDER {
+		assert!(
+			at > 0
+				&& ui
+					.text_content(items[at - 1])
+					.starts_with("Rename session…")
+		);
+	}
+	click_node(session, items[at]);
+}
+
+fn open_sidebar_folder(session: &mut Session<Tern>, head: &str, name: &str, value: &str) {
+	choose_sidebar_action(session, head, SET_SESSION_FOLDER);
+	let ui = &session.app().ui;
+	let editor = ".tn-session-start-folder:not(.closing)";
+	let caption = ui.query_all(&format!("{editor} .pp-caption")).unwrap()[0];
+	let input = ui.query_all(&format!("{editor} input")).unwrap()[0];
+	assert_eq!(ui.text_content(caption), name);
+	assert_eq!(ui.focused(), Some(input), "the directory field takes keyboard focus");
+	assert_eq!(ui.input_value(input), value, "the editor reads this session's override");
+}
+
+fn replace_folder_draft(session: &mut Session<Tern>, path: &str) {
+	// Meta is the harness's shortcut modifier: Cmd on Apple, Ctrl on PCs.
+	run(session, "key Meta+a");
+	run(session, &format!("type {path:?}"));
+}
+
+#[test]
+fn inactive_sidebar_session_edits_and_launches_use_the_row_target() {
+	let root = tempfile::tempdir().unwrap();
+	let active_dir = root.path().join("active project");
+	let inactive_dir = root.path().join("website project");
+	for dir in [&active_dir, &inactive_dir] {
+		std::fs::create_dir(dir).unwrap();
+	}
+	let active_path = path_text(&active_dir);
+	let inactive_path = path_text(&inactive_dir);
+	let mut session = boot(root.path(), false);
+	prefs(&mut session);
+	choose_policy(&mut session, "Start folder");
+	run(&mut session, "prefs close");
+	run(&mut session, "tabs vertical");
+	run(&mut session, "session rename primary");
+	open_sidebar_folder(&mut session, ACTIVE_SESSION_HEAD, "primary", "");
+	replace_folder_draft(&mut session, &active_path);
+	run(&mut session, "key Enter");
+
+	let primary = session.app().session.space;
+	run(&mut session, "session new website");
+	let website = session.app().session.space;
+	run(&mut session, "session switch primary");
+	let primary_pane = session
+		.app()
+		.session
+		.focus_id()
+		.expect("the primary terminal");
+	let primary_focus = session.app().ui.focused();
+	let assert_primary = |session: &mut Session<Tern>| {
+		let s = &session.app().session;
+		assert_eq!(s.space, primary, "editing a background session must not switch to it");
+		assert_eq!(s.focus_id(), Some(primary_pane), "the primary pane stays selected");
+	};
+	open_sidebar_folder(&mut session, INACTIVE_SESSION_HEAD, "website", "");
+	assert_primary(&mut session);
+	replace_folder_draft(&mut session, &inactive_path);
+	// Apply a rename from outside the editor while the draft is still open.
+	let app = session.app();
+	app.session.rename_space(website, "storefront".into());
+	app.render();
+	run(&mut session, "key Enter");
+	assert_primary(&mut session);
+	assert_eq!(session.app().ui.focused(), primary_focus);
+
+	open_sidebar_folder(&mut session, INACTIVE_SESSION_HEAD, "storefront", &inactive_path);
+	replace_folder_draft(&mut session, &active_path);
+	run(&mut session, "key Escape");
+	assert_primary(&mut session);
+	assert_eq!(session.app().ui.focused(), primary_focus);
+
+	for expected in [inactive_dir.as_path(), root.path()] {
+		run(&mut session, &format!("hover {INACTIVE_SESSION_HEAD:?}"));
+		run(&mut session, &format!("click \"{INACTIVE_SESSION_HEAD} [aria-label='New tab']\""));
+		assert_eq!(session.app().session.space, website, "the plus opens a tab in its row");
+		expect_focused_dir(&mut session, expected);
+		run(&mut session, "session switch primary");
+
+		choose_sidebar_action(&mut session, INACTIVE_SESSION_HEAD, "New tab");
+		assert_eq!(session.app().session.space, website, "the menu opens a tab in its row");
+		expect_focused_dir(&mut session, expected);
+		run(&mut session, "session switch primary");
+
+		if expected == inactive_dir {
+			open_sidebar_folder(&mut session, INACTIVE_SESSION_HEAD, "storefront", &inactive_path);
+			run(&mut session, "key Meta+a");
+			run(&mut session, "key Backspace");
+			run(&mut session, "key Enter");
+			assert_primary(&mut session);
+		}
+	}
+
+	open_sidebar_folder(&mut session, INACTIVE_SESSION_HEAD, "storefront", "");
+	replace_folder_draft(&mut session, &inactive_path);
+	// A lifecycle update can replace the session without interacting with the
+	// editor.
+	let app = session.app();
+	app.session.close_space(website);
+	app.session.new_space(Some("storefront".into()));
+	app.session.switch_space(primary);
+	app.render();
+	run(&mut session, "key Enter");
+	assert_primary(&mut session);
+	let ui = &session.app().ui;
+	assert!(
+		ui.query_all("[role=alert]")
+			.unwrap()
+			.into_iter()
+			.any(|node| ui.text_content(node) == "The session is gone"),
+		"a stale edit must report failure rather than saving to the replacement",
+	);
+	open_sidebar_folder(&mut session, INACTIVE_SESSION_HEAD, "storefront", "");
+	run(&mut session, "key Escape");
+	open_sidebar_folder(&mut session, ACTIVE_SESSION_HEAD, "primary", &active_path);
+	run(&mut session, "key Escape");
 }
 
 #[test]
