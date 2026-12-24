@@ -47,7 +47,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `show_running` | Show running tabs… | ⌃⌥⌘R | Ctrl+Alt+Shift+D | The palette's Panes scope with Running only on: every session's panes where a command or an agent works, or a program waits on you. Pressed again while it has focus, closes it |
 | `new_session` | New session | ⇧⌘N | Ctrl+Shift+F9 | In Files, ⇧⌘N still creates a folder |
 | `rename_session` | Rename session… | | | |
-| `set_session_start_folder` | Set session start folder… | | | Edits the current session’s override. Clear the field and press Enter to inherit the host’s global start folder. |
+| `set_session_start_folder` | Set session start folder… | | | Edits the current session’s override. In the switcher or palette, F3 edits the selected session without switching to it. Clear the field and press Enter to inherit the host’s global start folder. |
 | `lock_session` | Lock session | | | Shows as current while the session is locked |
 | `close_session` | Close session | | | Destructive |
 | `move_session_up` | Move session up | | | Among its host's sessions, wrapping; ⌥↑ on a session's name in the vertical tab list |

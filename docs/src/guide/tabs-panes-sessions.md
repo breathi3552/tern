@@ -137,6 +137,10 @@ then press Enter to save. Esc discards the edit. Clear the field and press
 Enter to follow the computer's **Global start folder** again. This changes
 only which folder Tern uses for **Start folder**, not when it uses it.
 
+To edit another session without switching to it, select its row in
+**Switch session…** or the command palette's **All** scope. Click the folder
+icon beside the pencil or press F3. F2 still renames the selected session.
+
 With side tabs, right-click a session heading and choose **Set session
 start folder…** to edit that session without switching to it. The heading's
 **+** and its **New tab** menu item open a tab in that session. When **New

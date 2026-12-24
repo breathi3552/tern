@@ -57,11 +57,11 @@
 //! takes a PC chord of its own, after Windows Terminal, VS Code or kitty
 //! where they have one:
 //! Ctrl+, opens the preferences, Alt+Shift+arrows move a divider, F3 and
-//! Shift+F3 step through find matches, Ctrl+S saves a file block, Ctrl+E
-//! switches a Markdown block
-//! between rendered and source (Obsidian's; Ctrl+Shift+E is the Files pane,
-//! as VS Code's Explorer). Kitty's Ctrl+Shift+V pastes in an editor or text
-//! field too, never running anything else there, and its Ctrl+Shift+←/→
+//! Shift+F3 step through find matches (the palette handles F3 locally on a
+//! selected session row), Ctrl+S saves a file block, and Ctrl+E switches a
+//! Markdown block between rendered and source (Obsidian's; Ctrl+Shift+E is the
+//! Files pane, as VS Code's Explorer). Kitty's Ctrl+Shift+V pastes in an editor
+//! or text field too, never running anything else there, and its Ctrl+Shift+←/→
 //! select a word there as PC text fields do, showing another tab elsewhere.
 //! The editor's own chords keep ⌘ as Ctrl (Ctrl+F finds in a code view), and
 //! a default's ⌘ tap is Ctrl's (Carly is Ctrl twice). In `keybinds` there

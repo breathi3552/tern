@@ -182,8 +182,8 @@
 			}
 		}
 	}
-	/* a session row's rename and close buttons and a remote host row's Disconnect (palette.rs
-   space_buttons, host_buttons): out of sight until the row is selected, by the pointer or the keys */
+	/* Session actions (rename, start folder, close) and host Disconnect keep their space
+	   so long titles ellipsize instead of covering buttons when a row is selected or hovered. */
 	.tn-pl-acts {
 		flex: none;
 		display: flex;

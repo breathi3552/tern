@@ -2165,6 +2165,9 @@ fn open_rename(
 		true
 	});
 	show_editor(app, pop, origin, false);
+	// The switcher's query keeps keyboard focus until the editor is in
+	// the top layer. Row shortcuts must not run while renaming.
+	app.ui.focus(edit_root);
 }
 
 /// The anchor and logical mount of an editor in the current window layout.
@@ -2260,8 +2263,15 @@ fn cancel_editor(app: &mut Tern, pop: NodeId) {
 		return;
 	}
 	let restore = app.menus.opener.take();
+	// The palette owns focus when it closes, including while it animates out.
+	let palette_closed = app.ui.state::<SessionFolder>(pop).is_some()
+		&& !super::palette::is_open(app)
+		&& restore.is_some_and(|n| app.ui.contains(n) && app.ui.closest(n, "#pal").is_some());
 	close(app);
 	app.render();
+	if palette_closed {
+		return;
+	}
 	// Saving a host name can rebuild the Settings row that opened the editor.
 	if super::prefs::is_open(app) && restore.is_none_or(|n| !app.ui.contains(n)) {
 		app.prefs.kit.focus(&mut app.ui);

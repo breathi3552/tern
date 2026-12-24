@@ -149,6 +149,8 @@ Keyboard shows the ones your keyboard and preset use.
 | Tab 1 to 9 | ⌘1…⌘9 (Ctrl+Shift+1…9) |
 | **Next block**, **Previous block** | ⌘] ⌘[ (Ctrl+Shift+] Ctrl+Shift+[) |
 | **Switch session…** | ⌃⌘K (Ctrl+Shift+Space) |
+| **Rename selected session** (switcher or palette) | F2 |
+| **Set session start folder…** (selected session in switcher or palette) | F3 |
 | **New session** | ⇧⌘N (Ctrl+Shift+F9) |
 | **Find pane in all sessions…** | ⌃⌥⌘K (Ctrl+Alt+Shift+Space) |
 | **Show running tabs…** | ⌃⌥⌘R (Ctrl+Alt+Shift+D) |
