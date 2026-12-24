@@ -1781,14 +1781,15 @@ fn a_window_that_showed_a_remote_session_gets_one_here_only_if_that_host_fails()
 	// stays here.
 	let remote = tagged(host, 1);
 	s.spaces.push(Space {
-		id:        remote,
-		name:      String::from("work"),
-		key:       String::new(),
-		locked:    false,
-		folded:    false,
-		note:      None,
-		park:      Park::default(),
-		protected: Vec::new(),
+		id:           remote,
+		name:         String::from("work"),
+		key:          String::new(),
+		start_folder: None,
+		locked:       false,
+		folded:       false,
+		note:         None,
+		park:         Park::default(),
+		protected:    Vec::new(),
 	});
 	s.switch_space(remote);
 	s.set_host_state(host, HostState::Connected);

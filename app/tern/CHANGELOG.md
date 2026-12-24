@@ -13,9 +13,9 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Changed
+### Added
 
-- Settings › General calls the computer's default directory Global start folder, separate from the New tabs start in choice
+- **Session start folder**: choose Set session start folder… to open new tabs in a different folder for each session when New tabs start in is set to Start folder
 
 ## 1.0.4
 

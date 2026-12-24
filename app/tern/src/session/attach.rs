@@ -1816,6 +1816,7 @@ impl Session {
 			id,
 			name,
 			key: super::webdata::space_key(),
+			start_folder: None,
 			locked: false,
 			protected: Vec::new(),
 			folded: false,
@@ -2307,25 +2308,26 @@ impl Session {
 			.spaces
 			.into_iter()
 			.map(|x| Space {
-				id:        tag(x.id),
-				name:      x.name,
-				key:       if x.key.is_empty() {
+				id:           tag(x.id),
+				name:         x.name,
+				key:          if x.key.is_empty() {
 					keys
 						.remove(&tag(x.id))
 						.unwrap_or_else(super::webdata::space_key)
 				} else {
 					x.key
 				},
-				locked:    x.locked,
-				protected: x
+				start_folder: None,
+				locked:       x.locked,
+				protected:    x
 					.protected
 					.unwrap_or_default()
 					.into_iter()
 					.map(tag)
 					.collect(),
-				folded:    x.folded,
-				note:      x.note,
-				park:      x.park.filter_map(|id| Some(tag(id))),
+				folded:       x.folded,
+				note:         x.note,
+				park:         x.park.filter_map(|id| Some(tag(id))),
 			})
 			.collect();
 		self.spaces.splice(at..at, spaces);
