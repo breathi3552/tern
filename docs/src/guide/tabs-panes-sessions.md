@@ -137,6 +137,11 @@ then press Enter to save. Esc discards the edit. Clear the field and press
 Enter to follow the computer's **Global start folder** again. This changes
 only which folder Tern uses for **Start folder**, not when it uses it.
 
+The folder stays with the session across renames and restarts, even if
+you keep the session empty. Restoring a tab doesn't change its directory.
+Deleting the session also removes its start folder setting; a new session
+with the same name starts without one.
+
 With **New tabs start in** set to **Current directory**, an empty session
 remembers its last directory for new tabs until you close the window.
 

@@ -1331,8 +1331,11 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 		fresh,
 		every: false,
 	};
+	let dir = tempfile::tempdir().expect("state directory");
+	let socket = dir.path().join("daemon.sock");
+	let path = dir.path().join("daemon.state");
 	let (_wakeup, notes) = channel().expect("channel");
-	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let mut daemon = Daemon::new(&socket, Store::new(Some(path.clone())), notes);
 	let window = join(&mut daemon, 1);
 	daemon.note(Note::Request(1, hello("2", false)));
 	heard(&window);
@@ -1341,22 +1344,43 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 	let several = r#"{"panes":[],"spaces":[{"id":1,"name":"main"},{"id":2,"name":"ledger"}]}"#;
 	daemon.note(Note::Request(1, Request::Layout(several.to_owned())));
 	assert_eq!(daemon.windows.layouts.get("2").map(String::as_str), Some(several));
-	let locked = r#"{"panes":[],"spaces":[{"id":2,"name":"ledger","locked":true}]}"#;
+	let locked = r#"{"panes":[],"spaces":[
+		{"id":2,"name":"ledger","locked":true,"start_folder":"~/work projects/ledger"}
+	]}"#;
 	daemon.note(Note::Request(1, Request::Layout(locked.to_owned())));
-	assert_eq!(daemon.windows.layouts.get("2").map(String::as_str), Some(locked));
 	// Its window quits; the daemon idles out saving what it keeps, and the
 	// next one gives it to the next launch.
 	daemon.note(Note::Gone(1));
 	let saved = daemon.state().expect("a structure to save");
+	daemon
+		.saves
+		.store
+		.save(StateUpdate::full(saved, Vec::new()));
+	daemon.saves.store.close();
+	drop(daemon);
 	let (_wakeup, notes) = channel().expect("channel");
-	let mut next = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let mut next = Daemon::new(&socket, Store::new(Some(path)), notes);
+	let saved = next
+		.saves
+		.store
+		.load()
+		.expect("read state")
+		.expect("saved state");
 	next.restore(saved);
 	let launch = join(&mut next, 1);
 	next.note(Note::Request(1, hello("", true)));
-	match &heard(&launch)[..] {
-		[Reply::Welcome { layout, .. }, ..] => assert_eq!(layout.as_deref(), Some(locked)),
-		other => panic!("no welcome: {other:?}"),
-	}
+	let replies = heard(&launch);
+	let [Reply::Welcome { layout: Some(layout), .. }, ..] = replies.as_slice() else {
+		panic!("no saved layout in welcome: {replies:?}");
+	};
+	let layout: crate::session::attach::Structure =
+		serde_json::from_str(layout).expect("read the restored layout");
+	assert!(layout.tabs.is_empty());
+	let [space] = layout.spaces.as_slice() else {
+		panic!("the retained session should reopen by itself");
+	};
+	assert_eq!((space.id, space.name.as_str(), space.locked), (2, "ledger", true));
+	assert_eq!(space.start_folder.as_deref(), Some("~/work projects/ledger"));
 	// One empty session nobody locked is a window whose blocks are all
 	// closed: it goes.
 	next.note(Note::Request(

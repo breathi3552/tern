@@ -935,6 +935,44 @@ fn session_locks_round_trip_and_older_sessions_read_unlocked() {
 }
 
 #[test]
+fn a_restored_empty_session_starts_tabs_in_its_saved_folder() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	s.settings.new_tabs = crate::settings::TabDir::Home;
+	s.settings.close_empty_sessions = false;
+	let empty = s.space;
+	assert!(s.set_session_start_folder(empty, "~/project with spaces"));
+	s.close_tab(s.nav.active);
+	let json = serde_json::to_string(&s.structure(LOCAL)).expect("save the layout");
+
+	let home = tempfile::tempdir().expect("home on reopen");
+	let project = home.path().join("project with spaces");
+	std::fs::create_dir(&project).expect("project folder");
+	s.user_home = home.path().to_owned();
+	let saved = serde_json::from_str(&json).expect("read the layout");
+	s.adopt(LOCAL, saved, Adopt::Show(Show::Saved));
+	assert_eq!(s.space, empty);
+	assert!(s.tab().is_none());
+	s.new_tab();
+	assert_eq!(s.focused().expect("new pane").dir.path, project);
+}
+
+#[test]
+fn an_older_session_uses_the_latest_global_start_folder() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	s.settings.new_tabs = crate::settings::TabDir::Home;
+	let saved = serde_json::from_str(r#"{"spaces":[{"id":400,"name":"work"}],"space":400}"#)
+		.expect("read a layout without a session start folder");
+	s.adopt(LOCAL, saved, Adopt::Show(Show::Saved));
+	assert_eq!(s.current_space().name, "work");
+	let global = tempfile::tempdir().expect("updated global folder");
+	s.settings.start_folder = global.path().to_string_lossy().into_owned();
+	s.new_tab();
+	assert_eq!(s.focused().expect("new pane").dir.path, global.path());
+}
+
+#[test]
 fn session_folds_round_trip_and_older_sessions_read_unfolded() {
 	let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 	let first = s.space;
