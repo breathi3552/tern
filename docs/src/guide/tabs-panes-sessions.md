@@ -36,9 +36,12 @@ The Ghostty and kitty presets (Settings › Keyboard › Preset) bind them that
 way too.
 
 Settings › General › Tabs and splits sets what new tabs and splits start
-(a shell, an agent, or **Ask every time**) and whether new tabs start in the
-current directory or in your start folder. Splits always start in the
-directory of the block they split.
+(a shell, an agent, or **Ask every time**). **New tabs start in** is a separate
+choice: **Current directory** inherits the focused pane's directory when
+available; **Start folder** opens new tabs in the computer's start folder.
+Set that directory in **Global start folder** for the computer named
+under the field, or leave it empty to use that computer's home folder.
+Splits always start in the directory of the block they split.
 
 With **Ask every time**, a new tab or split opens a block chooser where the
 block will stand: the terminal, the agent, the browser, note, database,

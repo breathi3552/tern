@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Settings › General calls the computer's default directory Global start folder, separate from the New tabs start in choice
+
 ## 1.0.4
 
 ### Added
