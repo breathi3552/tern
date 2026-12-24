@@ -147,6 +147,11 @@ start folder…** to edit that session without switching to it. The heading's
 tabs start in** is set to **Start folder**, both use that session's folder
 or, if it has none, its computer's **Global start folder**.
 
+For a remote session, choose a folder on the remote computer. It resolves
+relative paths from your home there. Enter `~` for that home, even if the
+computer has a different **Global start folder**. Leave the field empty
+to follow that computer's default instead.
+
 The folder stays with the session across renames and restarts, even if
 you keep the session empty. Restoring a tab doesn't change its directory.
 Deleting the session also removes its start folder setting; a new session

@@ -2972,9 +2972,7 @@ impl Session {
 					if !swapped {
 						tracing::debug!(host, id, revision, "daemon kept another client's layout");
 					}
-					if let Some(h) = self.host_mut(host) {
-						h.ids.sync.answered(id, swapped, revision);
-					}
+					self.layout_swapped(host, id, swapped, revision);
 				},
 				Update::Failed { pane, error, terminal: _, restart_id } => {
 					tracing::warn!(host, id = pane, error = %error, "daemon could not start pane");
@@ -3333,6 +3331,7 @@ impl Session {
 		};
 		let local = host == LOCAL;
 		h.link.lose(!local);
+		h.ids.cancel_start_folder();
 		#[cfg(native)]
 		if restarting {
 			h.link.state = hosts::HostState::Reconnecting { attempt: 1, error: String::new() };
