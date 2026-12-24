@@ -59,6 +59,10 @@ fn choose_policy(session: &mut Session<Tern>, choice: &str) {
 fn expect_new_tab_in(session: &mut Session<Tern>, expected: &Path) {
 	run(session, "prefs close");
 	run(session, "tab new");
+	expect_focused_dir(session, expected);
+}
+
+fn expect_focused_dir(session: &mut Session<Tern>, expected: &Path) {
 	run(session, "ready");
 	let dir = &session
 		.app()
@@ -90,6 +94,53 @@ fn desktop_global_start_folder_changes_start_folder_tabs_but_not_inherited_tabs(
 	prefs(&mut session);
 	choose_policy(&mut session, "Current directory");
 	expect_new_tab_in(&mut session, &current);
+}
+
+#[test]
+fn a_session_override_changes_both_new_tab_actions_until_cleared() {
+	let root = tempfile::tempdir().unwrap();
+	let start = root.path().join("project folder");
+	std::fs::create_dir(&start).unwrap();
+	let mut session = boot(root.path(), false);
+	prefs(&mut session);
+	choose_policy(&mut session, "Start folder");
+	run(&mut session, "prefs close");
+	let edit = |session: &mut Session<Tern>| {
+		run(session, "palette \"Set session start folder\"");
+		run(session, "key Enter");
+		run(session, "wait 300");
+		run(session, "key Meta+a");
+	};
+	edit(&mut session);
+	let partial = path_text(&root.path().join("proj"));
+	run(&mut session, &format!("type {partial:?}"));
+	run(&mut session, "expect-node \".tn-session-start-folder .pp-item\"");
+	run(&mut session, "key Down");
+	run(&mut session, "key Enter");
+	run(&mut session, "expect-node \".tn-session-start-folder:not(.closing) input:focus\"");
+	run(&mut session, "key Enter");
+	expect_focused_dir(&mut session, root.path());
+	run(&mut session, "click .tb-add");
+	expect_focused_dir(&mut session, &start);
+
+	// Inherit neither the last tab's directory nor the canceled edit.
+	run(&mut session, "tab 1");
+	edit(&mut session);
+	run(&mut session, "key Backspace");
+	run(&mut session, "key Escape");
+	let shortcut = if cfg!(target_os = "macos") {
+		"Meta+t"
+	} else {
+		"Meta+Shift+t"
+	};
+	run(&mut session, &format!("key {shortcut}"));
+	expect_focused_dir(&mut session, &start);
+
+	edit(&mut session);
+	run(&mut session, "key Backspace");
+	run(&mut session, "key Enter");
+	run(&mut session, "click .tb-add");
+	expect_focused_dir(&mut session, root.path());
 }
 
 #[test]

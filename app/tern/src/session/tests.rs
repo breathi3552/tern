@@ -284,12 +284,137 @@ fn panes_with_nothing_to_inherit_start_in_the_start_folder() {
 }
 
 #[test]
+fn session_start_folder_changes_only_eligible_tabs_in_that_session() {
+	let global = tempfile::tempdir().expect("global start folder");
+	let project = tempfile::tempdir().expect("session start folder");
+	let current = tempfile::tempdir().expect("current directory");
+	let settings = Settings {
+		start_folder: global.path().to_string_lossy().into_owned(),
+		new_tabs: TabDir::Home,
+		..Settings::default()
+	};
+	let mut s = Session::new(settings, current.path().to_owned(), true);
+	let first = s.space;
+	let second = s.new_space(None);
+	assert!(s.set_session_start_folder(first, &project.path().to_string_lossy()));
+	assert_eq!(s.space, second, "editing a background session leaves it in the background");
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, global.path());
+
+	s.switch_space(first);
+	let original = s.focus_id().expect("the first pane");
+	assert_eq!(s.focused().expect("the first pane").dir.path, global.path());
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, project.path());
+	assert_eq!(s.pane(original).expect("the first pane").dir.path, global.path());
+
+	let explicit = s
+		.new_tab_with(Launch { cwd: Some(global.path().to_owned()), ..Launch::default() })
+		.expect("explicit pane");
+	assert_eq!(s.pane(explicit).expect("explicit pane").dir.path, global.path());
+	let implicit = s.new_tab_with(Launch::default()).expect("implicit pane");
+	assert_eq!(s.pane(implicit).expect("implicit pane").dir.path, global.path());
+	s.new_tab_in(current.path().to_owned());
+	s.settings.new_tabs = TabDir::Focused;
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, current.path());
+
+	s.settings.new_tabs = TabDir::Home;
+	let new = s.new_space(None);
+	assert_eq!(s.focused().expect("the new session's first pane").dir.path, global.path());
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, global.path());
+	s.close_space(new);
+	assert!(!s.set_session_start_folder(new, &project.path().to_string_lossy()));
+
+	s.switch_space(first);
+	assert!(s.set_session_start_folder(first, " \t "));
+	assert!(s.set_session_start_folder(first, ""));
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, global.path());
+	let latest = tempfile::tempdir().expect("updated global start folder");
+	s.settings.start_folder = latest.path().to_string_lossy().into_owned();
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, latest.path());
+}
+
+#[test]
+fn focused_tabs_use_the_session_start_folder_when_there_is_no_local_directory_to_inherit() {
+	let project = tempfile::tempdir().expect("session start folder");
+	let global = tempfile::tempdir().expect("global start folder");
+	let settings = Settings {
+		start_folder: global.path().to_string_lossy().into_owned(),
+		close_empty_sessions: false,
+		..Settings::default()
+	};
+	for leave_empty in [false, true] {
+		let mut s = Session::new(settings.clone(), global.path().to_owned(), true);
+		assert!(s.set_session_start_folder(s.space, &project.path().to_string_lossy()));
+		let pane = s.focus_id().expect("a pane");
+		s.pane_mut(pane).expect("a pane").dir.host = Some(String::from("far.invalid"));
+		if leave_empty {
+			s.close_tab(s.nav.active);
+			assert!(s.focused().is_none());
+		}
+		s.new_tab();
+		assert_eq!(s.focused().expect("a pane").dir.path, project.path());
+	}
+
+	let mut s = Session::new(settings, global.path().to_owned(), true);
+	assert!(s.set_session_start_folder(s.space, &project.path().to_string_lossy()));
+	let pane = s.focus_id().expect("a pane");
+	s.pane_mut(pane).expect("a pane").dir.host = Some(String::from("far.invalid"));
+	s.split(Axis::Row);
+	assert_eq!(s.focused().expect("the split pane").dir.path, global.path());
+}
+
+#[test]
+fn a_session_start_folder_resolves_at_launch_and_keeps_its_raw_value() {
+	let home = tempfile::tempdir().expect("home");
+	let global = tempfile::tempdir().expect("global start folder");
+	let project = home.path().join("project with spaces");
+	let settings = Settings {
+		start_folder: global.path().to_string_lossy().into_owned(),
+		new_tabs: TabDir::Home,
+		..Settings::default()
+	};
+	let mut s = Session::new(settings, global.path().to_owned(), true);
+	s.user_home = home.path().to_owned();
+	let space = s.space;
+	assert!(s.set_session_start_folder(space, "project with spaces"));
+	std::fs::create_dir(&project).expect("create the folder after editing");
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, project);
+
+	let raw = " ~/project with spaces \t";
+	assert!(s.set_session_start_folder(space, raw));
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, project);
+
+	std::fs::remove_dir(&project).expect("remove the folder");
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, home.path());
+	std::fs::write(&project, b"").expect("replace the folder with a file");
+	s.new_tab();
+	assert_eq!(s.focused().expect("a pane").dir.path, home.path());
+	assert_eq!(
+		s.space_of(space)
+			.expect("the session")
+			.start_folder
+			.as_deref(),
+		Some(raw)
+	);
+}
+
+#[test]
 fn empty_sessions_reopen_in_their_own_last_folder() {
 	let mut s = session();
 	s.settings.close_empty_sessions = false;
 	let first = s.space;
 	let a = tempfile::tempdir().expect("first folder");
 	let b = tempfile::tempdir().expect("second folder");
+	let project = tempfile::tempdir().expect("session start folder");
+	assert!(s.set_session_start_folder(first, &project.path().to_string_lossy()));
 	let pane = s.focus_id().expect("first pane");
 	s.pane_mut(pane).expect("pane").dir.path = a.path().to_owned();
 	s.close_pane(pane);
@@ -327,12 +452,14 @@ fn closing_a_background_terminal_does_not_change_the_sessions_last_folder() {
 fn home_overrides_an_empty_sessions_last_folder() {
 	let mut s = session();
 	let project = tempfile::tempdir().expect("project");
+	let start = tempfile::tempdir().expect("session start folder");
+	assert!(s.set_session_start_folder(s.space, &start.path().to_string_lossy()));
 	let pane = s.focus_id().expect("a pane");
 	s.pane_mut(pane).expect("pane").dir.path = project.path().to_owned();
 	s.close_tab(s.nav.active);
 	s.settings.new_tabs = TabDir::Home;
 	s.new_tab();
-	assert_eq!(s.focused().expect("new pane").dir.path, PathBuf::from("/tmp"));
+	assert_eq!(s.focused().expect("new pane").dir.path, start.path());
 }
 
 #[test]
@@ -859,14 +986,15 @@ fn panes_move_into_other_sessions_on_their_host_only() {
 	// Another host's session and tabs refuse it, with a toast.
 	let remote = hosts::tagged(1, 50);
 	s.spaces.push(Space {
-		id:        remote,
-		name:      String::from("far"),
-		key:       webdata::space_key(),
-		locked:    false,
-		protected: Vec::new(),
-		folded:    false,
-		note:      None,
-		park:      Park::default(),
+		id:           remote,
+		name:         String::from("far"),
+		key:          webdata::space_key(),
+		start_folder: None,
+		locked:       false,
+		protected:    Vec::new(),
+		folded:       false,
+		note:         None,
+		park:         Park::default(),
 	});
 	s.tabs
 		.push(Tab::alone(hosts::tagged(1, 51), remote, hosts::tagged(1, 52)));
@@ -1042,14 +1170,15 @@ fn moving_a_tab_rejects_missing_same_and_cross_host_destinations() {
 	let id = s.tab().unwrap().id;
 	let remote = hosts::tagged(1, 50);
 	s.spaces.push(Space {
-		id:        remote,
-		name:      String::from("remote"),
-		key:       webdata::space_key(),
-		locked:    false,
-		protected: Vec::new(),
-		folded:    false,
-		note:      None,
-		park:      Park::default(),
+		id:           remote,
+		name:         String::from("remote"),
+		key:          webdata::space_key(),
+		start_folder: None,
+		locked:       false,
+		protected:    Vec::new(),
+		folded:       false,
+		note:         None,
+		park:         Park::default(),
 	});
 	let before = s.tabs.clone();
 	assert!(!s.move_tab_to_space(id, s.space));

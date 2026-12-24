@@ -50,7 +50,7 @@ const MAX_GUESSES: usize = 5;
 /// The RAM slider's steps after Off, in GiB (those the host has room for).
 const RAM_GIB: [u32; 16] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256];
 
-/// The open menu or rename field.
+/// The open menu or anchored editor.
 #[derive(Clone, Debug, Default)]
 pub struct Menus {
 	/// The open menu.
@@ -62,10 +62,10 @@ pub struct Menus {
 	/// The open menu is a secondary press's ([`at_pointer`]): it stands
 	/// over what had the keys.
 	pressed: bool,
-	/// The rename layer, which owns its target and input.
-	rename:  Option<NodeId>,
+	/// The editor layer, which owns its target and input.
+	editor:  Option<NodeId>,
 	/// Where focus was when the popover opened (outside any popover): the
-	/// rename field returns focus there ([`super::stage::return_focus`]).
+	/// editor returns focus there ([`super::stage::return_focus`]).
 	opener:  Option<NodeId>,
 	/// The open tab menu's limit sliders' values.
 	draft:   Option<Draft>,
@@ -133,7 +133,7 @@ fn copy_figure(app: &mut Tern, source: &str, palette: &stencil_diagram_view::fig
 
 /// The focused node when it is outside every popover, for
 /// [`Menus::opener`]; the last opener when focus is in one (a menu item
-/// opening the rename field).
+/// opening an editor).
 fn opener(app: &Tern) -> Option<NodeId> {
 	match app.ui.focused() {
 		Some(f) if app.ui.closest(f, ".pop").is_none() => Some(f),
@@ -160,10 +160,17 @@ enum Renaming {
 	GitHub(crate::github::Repo, u64, bool),
 }
 
+/// A tagged Session id and the incarnation it named when the editor opened.
+struct SessionFolder {
+	id:     u64,
+	key:    String,
+	picker: super::git::pathpick::Picker,
+}
+
 impl Menus {
-	/// The open popover's root (menu or rename field).
+	/// The open popover's root (menu or editor).
 	pub fn root(&self) -> Option<NodeId> {
-		self.open.map(|m| m.root).or(self.rename)
+		self.open.map(|m| m.root).or(self.editor)
 	}
 }
 
@@ -358,7 +365,7 @@ fn settle(app: &mut Tern) {
 	}
 }
 
-/// Closes the open menu or rename field; returns whether one was open.
+/// Closes the open menu or editor; returns whether one was open.
 pub fn close(app: &mut Tern) -> bool {
 	let mut closed = false;
 	app.menus.invoker = None;
@@ -367,9 +374,12 @@ pub fn close(app: &mut Tern) -> bool {
 		closed = menu.is_open(&app.ui);
 		menu.close(&mut app.ui);
 	}
-	if let Some(root) = app.menus.rename.take() {
+	if let Some(root) = app.menus.editor.take() {
 		if app.ui.contains(root) {
 			app.ui.take_state::<Renaming>(root);
+			if let Some(folder) = app.ui.take_state::<SessionFolder>(root) {
+				super::git::pathpick::detach(&mut app.ui, folder.picker);
+			}
 			app.ui.retire_top_layer(root);
 			stencil_kit::motion::leave(&mut app.ui, root, move |ui| {
 				if ui.contains(root) {
@@ -411,14 +421,14 @@ pub fn pressed_input(app: &mut Tern) -> bool {
 	app.menus.pressed && app.menus.open.is_some_and(|menu| menu.is_open(&app.ui)) && close(app)
 }
 
-/// Whether a menu or the rename field is open.
+/// Whether a menu or editor is open.
 pub const fn is_open(app: &Tern) -> bool {
-	app.menus.open.is_some() || app.menus.rename.is_some()
+	app.menus.open.is_some() || app.menus.editor.is_some()
 }
 
-/// Whether the rename field is open (it holds keyboard focus).
+/// Whether an editor is open (it holds keyboard focus).
 pub const fn editing(app: &Tern) -> bool {
-	app.menus.rename.is_some()
+	app.menus.editor.is_some()
 }
 
 /// A menu item running `command`, with its icon and shortcut.
@@ -1874,6 +1884,99 @@ pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 	);
 }
 
+/// Edit the local Session captured by its tagged `id`, without switching to
+/// it. `anchor` is the control or switcher row that opened the editor.
+pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
+	use super::git::pathpick;
+
+	if host_of(id) != LOCAL {
+		return;
+	}
+	close(app);
+	let Some(space) = app.session.space_of(id) else {
+		session_folder_gone(app);
+		return;
+	};
+	let key = space.key.clone();
+	let value = space.start_folder.clone().unwrap_or_default();
+	let name = space.name.clone();
+	let title = Command::SetSessionStartFolder.label_in(app);
+	let label = stencil_i18n::tr!("prefs.pages.start_folder");
+	app.menus.opener = opener(app);
+	let (origin, body) = editor_mount(app, anchor);
+	let ui = &mut app.ui;
+	let pop = ui!(retain ui, body =>
+		<div class="pop tn-rename tn-session-start-folder" role="dialog" aria-label={title.as_ref()}/>
+	);
+	ui.attach_component_sheets(pop, stencil_kit::POPUP_HOST, &[super::git::DIALOG]);
+	let picker = pathpick::mount(app, pop, &pathpick::Opts {
+		value:       &value,
+		placeholder: &label,
+		caption:     Some(&name),
+		kind:        pathpick::Kind::Dir,
+		inline:      true,
+		source:      crate::browse::Source::Local,
+		on_change:   None,
+	});
+	let input = picker.input;
+	app.ui.set_attr(input, "aria-label", label.into_owned());
+	app.ui.set_state(pop, SessionFolder { id, key, picker });
+	// This runs after pathpick's input handler. Enter that selects a
+	// completion never reaches the editor; that selection is only a draft.
+	app.ui.on_event(pop, EventKind::KeyDown, move |doc, ev| {
+		if ev.target != input
+			|| ev.key != Some(Key::Enter)
+			|| ev.mods.primary
+			|| ev.mods.secondary
+			|| ev.mods.alt
+			|| ev.is_prevented()
+		{
+			return;
+		}
+		ev.prevent();
+		ev.stop();
+		let text = doc.input_value(input).to_owned();
+		super::defer(doc, move |app| commit_session_start_folder(app, pop, &text));
+	});
+	app.ui.on_event(input, EventKind::Blur, move |doc, _| {
+		super::defer(doc, move |app| cancel_editor(app, pop));
+	});
+	show_editor(app, pop, origin, true);
+	app.ui.focus(input);
+}
+
+/// The live editor's picker, polled with the other mounted path pickers.
+pub(super) fn session_folder_picker(app: &Tern) -> Option<super::git::pathpick::Picker> {
+	app.ui
+		.state::<SessionFolder>(app.menus.editor?)
+		.map(|folder| folder.picker)
+}
+
+fn commit_session_start_folder(app: &mut Tern, pop: NodeId, value: &str) {
+	let Some(target) = app.ui.state::<SessionFolder>(pop) else {
+		return;
+	};
+	let id = target.id;
+	if !app
+		.session
+		.space_of(id)
+		.is_some_and(|space| space.key == target.key)
+		|| !app.session.set_session_start_folder(id, value)
+	{
+		session_folder_gone(app);
+	}
+	cancel_editor(app, pop);
+}
+
+fn session_folder_gone(app: &mut Tern) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Error,
+		&stencil_i18n::tr!("stage.session_link.the_session_is_gone"),
+		"",
+	);
+}
+
 /// Opens the rename field under `anchor` for remote host `id`, holding
 /// `current`: the name Tern shows for it. Cosmetic: no reconnect, the
 /// pinned key stays.
@@ -1944,7 +2047,7 @@ pub fn rename_github(
 		Renaming::GitHub(repo, number, pull),
 		None,
 	);
-	if let Some(pop) = app.menus.rename {
+	if let Some(pop) = app.menus.editor {
 		app.ui.add_class(pop, "wide");
 	}
 }
@@ -1981,17 +2084,7 @@ fn open_rename(
 	tidy: Option<String>,
 ) {
 	app.menus.opener = opener(app);
-	let origin = if app.ui.contains(anchor) {
-		anchor
-	} else {
-		app.ui.body()
-	};
-	let body = tern_plugins::replica::slots::resolve(
-		&app.ui,
-		origin,
-		tern_plugins::replica::slots::Slot::Menu,
-	)
-	.expect("shell menu mount");
+	let (origin, body) = editor_mount(app, anchor);
 	let ui = &mut app.ui;
 	let (mut row, mut field, mut offer) = (NodeId::default(), NodeId::default(), NodeId::default());
 	// Patch markup binds only a closure literal as a handler (any other
@@ -2010,7 +2103,7 @@ fn open_rename(
 					on:click={move |doc: &mut Document, _: &mut Event| {
 						let name = offered.clone();
 						super::defer(doc, move |app| {
-							if let Some(pop) = app.menus.rename {
+							if let Some(pop) = app.menus.editor {
 								rename_commit(app, pop, &name);
 							}
 						});
@@ -2057,16 +2150,36 @@ fn open_rename(
 				super::defer(doc, move |app| rename_commit(app, pop, &name));
 			},
 			InlineEditAction::Blur(_) | InlineEditAction::Cancel => {
-				super::defer(doc, move |app| rename_cancel(app, pop));
+				super::defer(doc, move |app| cancel_editor(app, pop));
 			},
 			InlineEditAction::Input(_) => pick(doc, false),
 			InlineEditAction::Move(..) => {},
 		}
 		true
 	});
+	show_editor(app, pop, origin, false);
+}
+
+/// The anchor and logical mount of an editor in the current window layout.
+fn editor_mount(app: &Tern, anchor: NodeId) -> (NodeId, NodeId) {
+	let origin = if app.ui.contains(anchor) {
+		anchor
+	} else {
+		app.ui.body()
+	};
+	let body = tern_plugins::replica::slots::resolve(
+		&app.ui,
+		origin,
+		tern_plugins::replica::slots::Slot::Menu,
+	)
+	.expect("shell menu mount");
+	(origin, body)
+}
+
+fn show_editor(app: &mut Tern, pop: NodeId, origin: NodeId, flip: bool) {
 	let rect = app.ui.rect(origin);
 	let raw = rect.raw();
-	if !super::phone::on(app) {
+	if !flip && !super::phone::on(app) {
 		place_at(&mut app.ui, pop, raw.x, raw.y + raw.h + 6.0);
 	} else if origin == app.ui.body() || raw.is_empty() {
 		place_at(&mut app.ui, pop, 8.0, 56.0);
@@ -2083,7 +2196,7 @@ fn open_rename(
 		);
 	}
 	super::dock::seat(app, pop, Some(origin), raw.x, raw.y);
-	app.menus.rename = Some(pop);
+	app.menus.editor = Some(pop);
 	app.ui.show_top_layer(
 		pop,
 		stencil_ui::top_layer::LayerTier::Popover,
@@ -2093,7 +2206,7 @@ fn open_rename(
 		.set_layer_key_scope(pop, stencil_ui::top_layer::KeyScope::Local);
 	app.ui.set_layer_light_dismiss(pop, None);
 	app.ui
-		.on_layer_dismiss(pop, move |doc| super::defer(doc, move |app| rename_cancel(app, pop)));
+		.on_layer_dismiss(pop, move |doc| super::defer(doc, move |app| cancel_editor(app, pop)));
 }
 
 /// Saves the edited name through the target's own operation.
@@ -2131,12 +2244,12 @@ fn rename_commit(app: &mut Tern, pop: NodeId, name: &str) {
 			}
 		},
 	}
-	rename_cancel(app, pop);
+	cancel_editor(app, pop);
 }
 
 /// A retiring editor's blur must not close its replacement.
-fn rename_cancel(app: &mut Tern, pop: NodeId) {
-	if app.menus.rename != Some(pop) {
+fn cancel_editor(app: &mut Tern, pop: NodeId) {
+	if app.menus.editor != Some(pop) {
 		return;
 	}
 	let restore = app.menus.opener.take();

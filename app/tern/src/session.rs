@@ -666,14 +666,15 @@ impl Session {
 		};
 		let mut session = Self {
 			spaces: vec![Space {
-				id:        1,
-				name:      String::from(DEFAULT_SPACE),
-				key:       webdata::space_key(),
-				locked:    false,
-				protected: Vec::new(),
-				folded:    false,
-				note:      None,
-				park:      Park::default(),
+				id:           1,
+				name:         String::from(DEFAULT_SPACE),
+				key:          webdata::space_key(),
+				start_folder: None,
+				locked:       false,
+				protected:    Vec::new(),
+				folded:       false,
+				note:         None,
+				park:         Park::default(),
 			}],
 			space: 1,
 			tabs: Vec::new(),
@@ -1478,24 +1479,31 @@ impl Session {
 	/// Where a new pane starts: the focused pane's directory, else
 	/// [`Self::local_home`] (the remote user's home on a remote host).
 	pub(crate) fn start_dir(&self) -> PathBuf {
-		match self.focused() {
-			Some(pane) => self.inherited_dir(pane),
-			None if self.current_host() == hosts::LOCAL => self.local_home(),
-			None => hosts::remote_home(),
+		self.pane_or_start_folder(self.focused(), None)
+	}
+
+	/// A pane's directory stays on its host. A directory reported by SSH
+	/// belongs to another machine, so it falls back to Start folder.
+	fn pane_or_start_folder(&self, pane: Option<&Pane>, space: Option<u64>) -> PathBuf {
+		match pane {
+			Some(pane) if pane.dir.host.is_none() => pane.dir.path.clone(),
+			Some(pane) => self.start_folder_on(hosts::host_of(pane.id), space),
+			None => self.start_folder_on(self.current_host(), space),
 		}
 	}
 
-	/// Where a block opened from pane `pane` starts: its directory, unless
-	/// another machine reported it (an ssh inside the pane), which names
-	/// nothing on the pane's host: then that host's home.
-	fn inherited_dir(&self, pane: &Pane) -> PathBuf {
-		if pane.dir.host.is_none() {
-			pane.dir.path.clone()
-		} else if hosts::host_of(pane.id) == hosts::LOCAL {
-			self.local_home()
-		} else {
-			hosts::remote_home()
+	/// Resolves Start folder on `host`, optionally using the target session's
+	/// override. Other launch policies pass no session.
+	fn start_folder_on(&self, host: hosts::HostId, space: Option<u64>) -> PathBuf {
+		if host != hosts::LOCAL {
+			return hosts::remote_home();
 		}
+		if let Some(space) = space.filter(|&id| hosts::host_of(id) == host)
+			&& let Some(path) = self.space_of(space).and_then(|s| s.start_folder.as_deref())
+		{
+			return crate::settings::start_folder_in(path, &self.user_home);
+		}
+		self.local_home()
 	}
 
 	/// Where a pane on this machine starts with no directory to inherit:
@@ -1928,15 +1936,15 @@ impl Session {
 	}
 
 	/// Opens a tab with one pane where [`Settings::new_tabs`] says: the
-	/// focused pane's directory, or home.
+	/// focused pane's directory, or the session's Start folder.
 	pub fn new_tab(&mut self) {
-		let cwd = self.tab_dir();
+		let cwd = self.tab_dir(Some(self.space));
 		self.new_tab_in(cwd);
 	}
 
 	/// Where a new tab starts: the focused pane's directory (the last
 	/// terminal's in an empty session), or the configured start folder.
-	fn tab_dir(&self) -> PathBuf {
+	fn tab_dir(&self, space: Option<u64>) -> PathBuf {
 		match self.settings.new_tabs {
 			TabDir::Focused => {
 				let cwd = if self.tab().is_none()
@@ -1944,7 +1952,7 @@ impl Session {
 				{
 					dir.clone()
 				} else {
-					self.start_dir()
+					self.pane_or_start_folder(self.focused(), space)
 				};
 				// omp's session worktrees go when their session ends: start at
 				// the main checkout, where the next omp makes its own.
@@ -1954,22 +1962,21 @@ impl Session {
 				}
 				cwd
 			},
-			TabDir::Home if self.current_host() == hosts::LOCAL => self.local_home(),
-			TabDir::Home => hosts::remote_home(),
+			TabDir::Home => self.start_folder_on(self.current_host(), space),
 		}
 	}
 
-	/// Opens a tab in the current space with one pane running `launch` (in
-	/// [`Self::new_tab`]'s directory unless it names one), and makes it
-	/// active; returns the pane. `None` when `launch` names a block type its
-	/// host lacks.
+	/// Opens a tab in the current space with one pane running `launch`. An
+	/// omitted directory uses the usual new-tab rules but not the session's
+	/// override. Makes the pane active and returns it, or `None` when `launch`
+	/// names a block type its host lacks.
 	pub fn new_tab_with(&mut self, launch: Launch) -> Option<u64> {
 		let host = hosts::host_of(self.space);
 		let plugin = match launch.block {
 			Some(b) => Some(self.plugin_pane(host, &b.kind, b.args)?),
 			None => None,
 		};
-		let cwd = launch.cwd.unwrap_or_else(|| self.tab_dir());
+		let cwd = launch.cwd.unwrap_or_else(|| self.tab_dir(None));
 		let pane = self.add_pane_on(host, cwd, launch.command, plugin, None);
 		self.open_split(None, pane, None);
 		Some(pane)
@@ -1992,7 +1999,7 @@ impl Session {
 		};
 		let cwd = match launch.cwd {
 			Some(cwd) => cwd,
-			None => self.inherited_dir(self.pane(target)?),
+			None => self.pane_or_start_folder(Some(self.pane(target)?), None),
 		};
 		if let Some(plane) = plane.filter(|_| launch.block.is_none()) {
 			let beside = self.tabs.iter().find_map(|t| t.sheet_of(target));
@@ -3302,6 +3309,20 @@ impl Session {
 		self.spaces.iter().find(|s| s.id == id)
 	}
 
+	/// Sets a session's raw Start folder expression without resolving it.
+	/// Blank input restores inheritance. Returns whether the session exists.
+	pub(crate) fn set_session_start_folder(&mut self, id: u64, path: &str) -> bool {
+		let Some(space) = self.spaces.iter_mut().find(|s| s.id == id) else {
+			return false;
+		};
+		let path = (!path.trim().is_empty()).then_some(path);
+		if space.start_folder.as_deref() != path {
+			space.start_folder = path.map(str::to_owned);
+			self.version += 1;
+		}
+		true
+	}
+
 	/// The spaces in the vertical tab list's order: by host (in host
 	/// order), then in switcher order.
 	pub fn listed_spaces(&self) -> Vec<&Space> {
@@ -3373,6 +3394,7 @@ impl Session {
 			id,
 			name,
 			key: webdata::space_key(),
+			start_folder: None,
 			locked: false,
 			protected: Vec::new(),
 			folded: false,
@@ -3380,7 +3402,7 @@ impl Session {
 			park: Park::default(),
 		});
 		self.switch_space(id);
-		let cwd = cwd.unwrap_or_else(|| self.tab_dir());
+		let cwd = cwd.unwrap_or_else(|| self.tab_dir(None));
 		self.new_tab_in(cwd);
 		id
 	}

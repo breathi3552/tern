@@ -38,9 +38,9 @@ way too.
 Settings › General › Tabs and splits sets what new tabs and splits start
 (a shell, an agent, or **Ask every time**). **New tabs start in** is a separate
 choice: **Current directory** inherits the focused pane's directory when
-available; **Start folder** opens new tabs in the computer's start folder.
-Set that directory in **Global start folder** for the computer named
-under the field, or leave it empty to use that computer's home folder.
+available; **Start folder** uses the [session's start folder](#sessions)
+if set, otherwise the computer's **Global start folder**. Set the latter for
+the computer named under the field, or leave it empty to use its home folder.
 Splits always start in the directory of the block they split.
 
 With **Ask every time**, a new tab or split opens a block chooser where the
@@ -130,6 +130,12 @@ A session is a set of tabs with a name, like a tmux session.
 they say. While Files has focus, ⇧⌘N makes a new folder there instead.
 **Lock session** keeps a session from being closed. With tabs down the side,
 drag a tab onto another session on the same computer to move it there.
+
+Choose **Set session start folder…** in the command palette to give the
+current session its own start folder. Type a path or pick a suggestion,
+then press Enter to save. Esc discards the edit. Clear the field and press
+Enter to follow the computer's **Global start folder** again. This changes
+only which folder Tern uses for **Start folder**, not when it uses it.
 
 With **New tabs start in** set to **Current directory**, an empty session
 remembers its last directory for new tabs until you close the window.

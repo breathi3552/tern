@@ -190,7 +190,7 @@ struct Listing {
 	root:       NodeId,
 	kind:       Kind,
 	source:     Source,
-	on_change:  OnChange,
+	on_change:  Option<OnChange>,
 	/// The folder part and name prefix last listed ([`split`]).
 	asked:      (String, String),
 	/// That folder as its arrived listing named it.
@@ -227,6 +227,8 @@ pub struct Opts<'a> {
 	pub value:       &'a str,
 	/// Placeholder.
 	pub placeholder: &'a str,
+	/// An optional trailing name, for a picker editing a captured target.
+	pub caption:     Option<&'a str>,
 	/// What completes.
 	pub kind:        Kind,
 	/// Keep the list open under the field (dialogs) instead of dropping it
@@ -234,8 +236,8 @@ pub struct Opts<'a> {
 	pub inline:      bool,
 	/// Where it lists (the host the path is on).
 	pub source:      Source,
-	/// Hears edits and completions.
-	pub on_change:   OnChange,
+	/// Hears edits and completions, if the host applies them as they happen.
+	pub on_change:   Option<OnChange>,
 }
 
 /// Mounts a picker into `parent` and lists the initial completions.
@@ -261,6 +263,9 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 				<span class="pp-git" title={tr!("git.pathpick.a_git_repository")}>
 					<i:branch/>{tr!("git.pathpick.git")}
 				</span>
+				if let Some(name) = opts.caption {
+					<span class="pp-caption">{name}</span>
+				}
 			</div>
 		</div>
 	);
@@ -274,7 +279,7 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 		root,
 		kind: opts.kind,
 		source: opts.source.clone(),
-		on_change: Rc::clone(&opts.on_change),
+		on_change: opts.on_change.clone(),
 		asked: Default::default(),
 		here: String::new(),
 		entries: Vec::new(),
@@ -288,6 +293,13 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 	fill(doc, field_input, &mut listing);
 	doc.set_state(field_input, listing);
 	Picker { input: field_input }
+}
+
+/// Stop listing when the host retires an editor before removing its DOM.
+pub(in crate::view) fn detach(doc: &mut Document, picker: Picker) {
+	doc.take_state::<Listing>(picker.input);
+	#[cfg(native)]
+	cancel_local(doc, picker.input);
 }
 
 /// What an empty list says: why the folder could not be listed
@@ -490,8 +502,16 @@ fn arrive(
 
 /// Shows remote listings that finished in the pickers waiting for them.
 pub fn poll(app: &mut Tern) {
+	let editor = crate::view::menus::session_folder_picker(app);
 	let doc = &mut app.ui;
-	for &Picker { input } in app.git.dialog.pickers.iter().chain(&app.prefs.git.pickers) {
+	for &Picker { input } in app
+		.git
+		.dialog
+		.pickers
+		.iter()
+		.chain(&app.prefs.git.pickers)
+		.chain(editor.iter())
+	{
 		let Some(pending) = doc
 			.state_mut::<Listing>(input)
 			.and_then(|p| p.pending.as_mut())
@@ -632,7 +652,7 @@ fn input(app: &mut Tern, node: NodeId) {
 	let Some(on_change) = app
 		.ui
 		.state::<Listing>(node)
-		.map(|p| Rc::clone(&p.on_change))
+		.and_then(|p| p.on_change.clone())
 	else {
 		return;
 	};
@@ -649,11 +669,13 @@ fn apply(app: &mut Tern, input: NodeId, i: usize) {
 		return;
 	};
 	let text = complete(app.ui.input_value(input), entry);
-	let on_change = Rc::clone(&picker.on_change);
+	let on_change = picker.on_change.clone();
 	app.ui.set_input_value(input, &text);
 	app.ui.focus(input);
 	refresh(app, input);
-	on_change(app, &text);
+	if let Some(on_change) = on_change {
+		on_change(app, &text);
+	}
 }
 
 /// ↑/↓ highlight; Tab completes a partial name or moved highlight (otherwise
@@ -856,10 +878,11 @@ mod tests {
 			let field = mount(&mut app, parent, &Opts {
 				value,
 				placeholder: "",
+				caption: None,
 				kind: Kind::Dir,
 				inline: true,
 				source: Source::Local,
-				on_change: Rc::new(move |_, text| text.clone_into(&mut observed.borrow_mut())),
+				on_change: Some(Rc::new(move |_, text| text.clone_into(&mut observed.borrow_mut()))),
 			})
 			.input;
 			app.ui.focus(field);
