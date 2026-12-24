@@ -1651,11 +1651,7 @@ impl Command {
 			}
 		}
 		match self {
-			Self::SetSessionStartFolder => {
-				cfg!(desktop)
-					&& !super::phone::on(app)
-					&& crate::session::hosts::host_of(app.session.space) == crate::session::hosts::LOCAL
-			},
+			Self::SetSessionStartFolder => cfg!(desktop) && !super::phone::on(app),
 			Self::BroadcastInput => super::broadcast::available(app),
 			Self::Save | Self::SaveAs | Self::Revert => {
 				file.is_some_and(|b| super::file::editor_host::can_save(b.kind, b.mode))

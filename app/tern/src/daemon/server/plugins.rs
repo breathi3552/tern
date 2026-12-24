@@ -278,9 +278,7 @@ impl Daemon {
 			let Some(plugins) = &self.hubs.plugins else {
 				return Err(no_block(&launch.kind));
 			};
-			let cwd = Some(expand_home(&spawn.cwd))
-				.filter(|dir| dir.is_dir())
-				.unwrap_or_else(crate::session::home_dir);
+			let cwd = super::spawn_cwd(&spawn.cwd);
 			let block = BlockLaunch {
 				kind:  launch.kind.clone(),
 				args:  launch.args.clone(),

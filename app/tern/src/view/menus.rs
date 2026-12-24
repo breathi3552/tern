@@ -44,6 +44,9 @@ use crate::{
 	settings::LinkTarget,
 };
 
+pub(super) mod session_folder;
+use session_folder::{Save, Target};
+
 /// Most spelling guesses the pane menu offers (as text fields do).
 const MAX_GUESSES: usize = 5;
 
@@ -160,11 +163,11 @@ enum Renaming {
 	GitHub(crate::github::Repo, u64, bool),
 }
 
-/// A tagged Session id and the incarnation it named when the editor opened.
+/// A desktop editor's captured session, input and pending submission.
 struct SessionFolder {
-	id:     u64,
-	key:    String,
-	picker: super::git::pathpick::Picker,
+	target:  Target,
+	picker:  super::git::pathpick::Picker,
+	pending: Option<Save>,
 }
 
 impl Menus {
@@ -1477,11 +1480,9 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 	let mut items = vec![row(Command::RenameSession).on_click(move |doc: &mut Document| {
 		super::defer(doc, move |app| rename_session(app, space, head));
 	})];
-	if host_of(space) == LOCAL {
-		items.push(row(Command::SetSessionStartFolder).on_click(move |doc: &mut Document| {
-			super::defer(doc, move |app| edit_session_start_folder(app, space, head));
-		}));
-	}
+	items.push(row(Command::SetSessionStartFolder).on_click(move |doc: &mut Document| {
+		super::defer(doc, move |app| edit_session_start_folder(app, space, head));
+	}));
 	items.extend([
 		row(Command::NewTab).on_click(move |doc: &mut Document| {
 			super::defer(doc, move |app| {
@@ -1891,20 +1892,17 @@ pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 	);
 }
 
-/// Edit the local Session captured by its tagged `id`, without switching to
-/// it. `anchor` is the control or switcher row that opened the editor.
+/// Edit the captured Session without switching to it. `anchor` is the
+/// control or switcher row that opened the editor.
 pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 	use super::git::pathpick;
 
-	if host_of(id) != LOCAL {
-		return;
-	}
 	close(app);
-	let Some(space) = app.session.space_of(id) else {
-		session_folder_gone(app);
-		return;
+	let target = match Target::capture(app, id) {
+		Ok(target) => target,
+		Err(error) => return error.show(app),
 	};
-	let key = space.key.clone();
+	let space = app.session.space_of(id).expect("captured Session");
 	let value = space.start_folder.clone().unwrap_or_default();
 	let name = space.name.clone();
 	let title = Command::SetSessionStartFolder.label_in(app);
@@ -1922,12 +1920,19 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		caption:     Some(&name),
 		kind:        pathpick::Kind::Dir,
 		inline:      true,
-		source:      crate::browse::Source::Local,
-		on_change:   None,
+		source:      target.source(),
+		on_change:   Some(Rc::new(move |app, _| {
+			if let Some(editor) = app.ui.state_mut::<SessionFolder>(pop)
+				&& matches!(editor.pending, Some(Save::Validating { .. }))
+			{
+				editor.pending = None;
+			}
+		})),
 	});
 	let input = picker.input;
 	app.ui.set_attr(input, "aria-label", label.into_owned());
-	app.ui.set_state(pop, SessionFolder { id, key, picker });
+	app.ui
+		.set_state(pop, SessionFolder { target, picker, pending: None });
 	// This runs after pathpick's input handler. Enter that selects a
 	// completion never reaches the editor; that selection is only a draft.
 	app.ui.on_event(pop, EventKind::KeyDown, move |doc, ev| {
@@ -1949,6 +1954,10 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		super::defer(doc, move |app| cancel_editor(app, pop));
 	});
 	show_editor(app, pop, origin, true);
+	if host_of(id) != LOCAL {
+		use super::services::{Capability, after_views};
+		after_views(app, pop, &[Capability::Browse, Capability::Session], pathpick::poll);
+	}
 	app.ui.focus(input);
 }
 
@@ -1960,28 +1969,56 @@ pub(super) fn session_folder_picker(app: &Tern) -> Option<super::git::pathpick::
 }
 
 fn commit_session_start_folder(app: &mut Tern, pop: NodeId, value: &str) {
-	let Some(target) = app.ui.state::<SessionFolder>(pop) else {
+	if app.menus.editor != Some(pop) {
+		return;
+	}
+	let Some(mut editor) = app.ui.take_state::<SessionFolder>(pop) else {
 		return;
 	};
-	let id = target.id;
-	if !app
-		.session
-		.space_of(id)
-		.is_some_and(|space| space.key == target.key)
-		|| !app.session.set_session_start_folder(id, value)
-	{
-		session_folder_gone(app);
+	if editor.pending.is_some() {
+		app.ui.set_state(pop, editor);
+		return;
 	}
-	cancel_editor(app, pop);
+	match editor.target.save(app, value) {
+		Ok(None) => cancel_editor(app, pop),
+		Ok(pending) => {
+			editor.pending = pending;
+			app.ui.set_state(pop, editor);
+		},
+		Err(error) => {
+			app.ui.set_state(pop, editor);
+			error.show(app);
+		},
+	}
 }
 
-fn session_folder_gone(app: &mut Tern) {
-	stencil_kit::toast_level(
-		&mut app.ui,
-		stencil_kit::ToastLevel::Error,
-		&stencil_i18n::tr!("stage.session_link.the_session_is_gone"),
-		"",
-	);
+/// Settles a submission only while its editor is mounted.
+pub(super) fn poll_session_folder_save(app: &mut Tern) {
+	let Some(pop) = app.menus.editor else {
+		return;
+	};
+	if !app
+		.ui
+		.state::<SessionFolder>(pop)
+		.is_some_and(|editor| editor.pending.is_some())
+	{
+		return;
+	}
+	let mut editor = app
+		.ui
+		.take_state::<SessionFolder>(pop)
+		.expect("pending editor");
+	let value = editor.pending.as_ref().expect("pending save").value();
+	let same_draft = app.ui.input_value(editor.picker.input) == value;
+	match editor.target.poll(app, &mut editor.pending) {
+		Ok(true) if same_draft => cancel_editor(app, pop),
+		result => {
+			app.ui.set_state(pop, editor);
+			if let Err(error) = result {
+				error.show(app);
+			}
+		},
+	}
 }
 
 /// Opens the rename field under `anchor` for remote host `id`, holding

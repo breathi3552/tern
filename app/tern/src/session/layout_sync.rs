@@ -53,6 +53,11 @@ impl LayoutSync {
 		self.unanswered.push_back((id, json));
 	}
 
+	/// This connection cannot acknowledge the explicit edit any longer.
+	pub(super) fn cancel(&mut self, id: u64) {
+		self.unanswered.retain(|(sent, _)| *sent != id);
+	}
+
 	/// Whether `json`, the window's structure, is how it shows the welcome's
 	/// and no edit of its own.
 	pub(super) fn as_welcomed(&self, json: &str) -> bool {

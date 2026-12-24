@@ -56,7 +56,7 @@ use tern::{
 		Session, Tab,
 		hosts::{self, HostId, host_of},
 	},
-	settings::Settings,
+	settings::{NewBlocks, Settings},
 	view::{self, Tern},
 };
 
@@ -1105,6 +1105,255 @@ fn view_until<T>(app: &mut Tern, what: &str, mut probe: impl FnMut(&mut Tern) ->
 		}
 		thread::sleep(Duration::from_millis(20));
 	}
+}
+
+const SESSION_FOLDER_EDITOR: &str = ".tn-session-start-folder:not(.closing)";
+
+fn desktop_key(app: &mut Tern, key: stencil_ui::Key, mods: stencil_ui::Modifiers) {
+	app.ui.handle_input(stencil_ui::InputEvent::KeyDown {
+		key,
+		mods,
+		repeat: false,
+		physical: Default::default(),
+	});
+	let now = app.ui.now;
+	stencil_window::update(app, now);
+}
+
+fn desktop_palette_action(app: &mut Tern, command: view::commands::Command) {
+	let label = command.label_in(app);
+	view::palette::open(app);
+	view::palette::set_query(app, &label);
+	desktop_key(app, stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
+}
+
+#[track_caller]
+fn open_remote_session_folder(app: &mut Tern, name: &str, value: &str) -> stencil_ui::NodeId {
+	desktop_palette_action(app, view::commands::Command::SetSessionStartFolder);
+	let ui = &app.ui;
+	let caption = ui
+		.query_all(&format!("{SESSION_FOLDER_EDITOR} .pp-caption"))
+		.expect("selector");
+	assert_eq!(caption.len(), 1, "the command palette opens the folder editor for {name}");
+	assert_eq!(ui.text_content(caption[0]), name);
+	let input = ui
+		.query_all(&format!("{SESSION_FOLDER_EDITOR} input"))
+		.expect("selector")[0];
+	assert_eq!(ui.focused(), Some(input), "the editor accepts keyboard input");
+	assert_eq!(ui.input_value(input), value, "the editor shows the saved expression");
+	input
+}
+
+fn type_session_folder(app: &mut Tern, value: &str) {
+	use stencil_ui::{InputEvent, Key, Modifiers};
+
+	desktop_key(app, Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
+	if value.is_empty() {
+		desktop_key(app, Key::Backspace, Modifiers::default());
+	} else {
+		app.ui.handle_input(InputEvent::Text(value.into()));
+		let now = app.ui.now;
+		stencil_window::update(app, now);
+	}
+}
+
+/// Drive the ordinary command, then check the cwd in the new shell rather
+/// than trusting the directory the client requested when launching it.
+fn expect_remote_start_folder(app: &mut Tern, host: HostId, home_suffix: &str) {
+	let previous = app.session.focus_id();
+	let space = app.session.space;
+	desktop_palette_action(app, view::commands::Command::NewTab);
+	if app.session.settings.new_blocks == NewBlocks::Ask {
+		view_until(app, "the block chooser with its first choice selected", |app| {
+			let now = app.ui.now;
+			stencil_window::update(app, now);
+			let input = app.ui.query_all(".tn-chooser input:focus").ok()?;
+			let choices = app.ui.query_all(".tn-chooser [aria-selected=true]").ok()?;
+			(!input.is_empty() && !choices.is_empty()).then_some(())
+		});
+		// The first choice is Terminal. Use the chooser's normal activation.
+		desktop_key(app, stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
+	}
+	let pane = view_until(app, "the new tab's running shell", |app| {
+		let pane = app
+			.session
+			.focus_id()
+			.filter(|&pane| Some(pane) != previous)?;
+		app.session.pane(pane)?.term.as_ref().map(|_| pane)
+	});
+	assert_eq!(app.session.space, space, "the tab stays in the edited session");
+	assert_eq!(host_of(pane), host, "the new shell runs on the target host");
+	type_into(
+		&mut app.session,
+		pane,
+		&format!(
+			"if [ \"$PWD\" = \"$HOME{home_suffix}\" ]; then d=ok; else d=wrong; fi; printf \
+			 'tern-start-dir:%s\\n' \"$d\"\r"
+		),
+	);
+	let output = wait_pane(&mut app.session, pane, "the shell's cwd check", |text| {
+		text.contains("tern-start-dir:ok") || text.contains("tern-start-dir:wrong")
+	});
+	assert!(output.contains("tern-start-dir:ok"), "expected $HOME{home_suffix}: {output}");
+}
+
+#[test]
+fn desktop_remote_session_start_folder() {
+	use stencil_ui::{Key, Modifiers};
+	use tern::{session::hosts::HostState, settings::TabDir};
+
+	// Like the host-picker test, isolate process-wide settings without
+	// changing this test binary's environment for any of its sibling tests.
+	const TEST_DIR: &str = "TERN_TEST_REMOTE_START_FOLDER_DIR";
+	let Some(dir) = std::env::var_os(TEST_DIR).map(PathBuf::from) else {
+		let (_tmp, dir) = scratch();
+		let local = dir.join("local");
+		std::fs::create_dir_all(local.join("project local")).expect("local decoy directory");
+		let status = Command::new(std::env::current_exe().expect("the test binary"))
+			.args(["--exact", "remote::desktop_remote_session_start_folder", "--nocapture"])
+			.env(TEST_DIR, &dir)
+			.env("TERN_CONFIG_DIR", dir.join("client"))
+			.env("HOME", &local)
+			.status()
+			.expect("run the remote folder scenario in isolation");
+		assert!(status.success(), "remote folder scenario exited with {status}");
+		return;
+	};
+
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let home = dir.join("home");
+	let project = home.join("project folder");
+	std::fs::create_dir_all(&project).expect("remote project");
+	std::fs::create_dir(home.join("global")).expect("remote global start folder");
+	std::fs::create_dir(dir.join("server")).expect("host config");
+	std::fs::write(dir.join("server/settings.json"), r#"{"start_folder":"~/global"}"#)
+		.expect("host settings");
+	let serve = |port| {
+		serve_env(&dir, port, &["--relay", "none"], &[("HOME", home.to_str().expect("UTF-8 home"))])
+	};
+	let server = serve(0);
+	let local_dir = dir.join("local");
+	let settings = Settings { new_tabs: TabDir::Home, ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, local_dir, true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let local = app.session.space;
+	let host = attach(&mut app, &dir, &server);
+	let remote = app.session.space;
+	let name = app.session.current_space().name.clone();
+	app.session.rename_space(local, name.clone());
+	let press = |app: &mut Tern, key| desktop_key(app, key, Modifiers::default());
+	let save = |app: &mut Tern| {
+		press(app, Key::Enter);
+		view_until(app, "the folder editor to close after saving", |app| {
+			(!view::menus::editing(app)).then_some(())
+		});
+	};
+	let alerts = |app: &Tern| {
+		app.ui
+			.query_all(".toast.err[role=alert]")
+			.expect("error toast selector")
+			.into_iter()
+			.map(|node| app.ui.text_content(node))
+			.collect::<Vec<_>>()
+	};
+	let reject = |app: &mut Tern, what| {
+		let earlier = alerts(app);
+		press(app, Key::Enter);
+		view_until(app, what, |app| alerts(app).into_iter().find(|text| !earlier.contains(text)));
+	};
+
+	// Inheritance uses the host's setting, which deliberately isn't HOME.
+	expect_remote_start_folder(&mut app, host, "/global");
+	// This directory exists in the client's home, but is invalid on the
+	// session's host. Rejection leaves the draft available for correction.
+	let input = open_remote_session_folder(&mut app, &name, "");
+	type_session_folder(&mut app, "~/project local");
+	reject(&mut app, "an error for a folder that exists only on the client");
+	assert_eq!(app.ui.focused(), Some(input));
+	assert_eq!(app.ui.input_value(input), "~/project local");
+	press(&mut app, Key::Escape);
+
+	let input = open_remote_session_folder(&mut app, &name, "");
+	type_session_folder(&mut app, "~/proj");
+	let suggestions = format!("{SESSION_FOLDER_EDITOR} .pp-item");
+	view_until(&mut app, "the host's folder suggestion", |app| {
+		let rows: Vec<_> = app
+			.ui
+			.query_all(&suggestions)
+			.expect("suggestion selector")
+			.into_iter()
+			.map(|row| app.ui.text_content(row))
+			.collect();
+		rows.iter().any(|row| row == "project folder").then(|| {
+			assert_eq!(rows, ["project folder"], "not the client's project local");
+		})
+	});
+	press(&mut app, Key::Down);
+	press(&mut app, Key::Enter);
+	assert_eq!(app.ui.focused(), Some(input), "completion only changes the draft");
+	assert_eq!(app.ui.input_value(input), "~/project folder/");
+	save(&mut app);
+	open_remote_session_folder(&mut app, &name, "~/project folder/");
+	press(&mut app, Key::Escape);
+	expect_remote_start_folder(&mut app, host, "/project folder");
+
+	// Both the relative spelling and the explicit home marker are kept as
+	// typed. The latter must not take the legacy global-directory route.
+	open_remote_session_folder(&mut app, &name, "~/project folder/");
+	type_session_folder(&mut app, "project folder");
+	save(&mut app);
+	open_remote_session_folder(&mut app, &name, "project folder");
+	press(&mut app, Key::Escape);
+	expect_remote_start_folder(&mut app, host, "/project folder");
+	std::fs::rename(&project, home.join("moved-project")).expect("remove saved path");
+	expect_remote_start_folder(&mut app, host, "");
+	open_remote_session_folder(&mut app, &name, "project folder");
+	type_session_folder(&mut app, "~");
+	save(&mut app);
+	open_remote_session_folder(&mut app, &name, "~");
+	press(&mut app, Key::Escape);
+	app.session.settings.new_blocks = NewBlocks::Ask;
+	expect_remote_start_folder(&mut app, host, "");
+	app.session.settings.new_blocks = NewBlocks::Shell;
+
+	open_remote_session_folder(&mut app, &name, "~");
+	type_session_folder(&mut app, "");
+	save(&mut app);
+	open_remote_session_folder(&mut app, &name, "");
+	press(&mut app, Key::Escape);
+	expect_remote_start_folder(&mut app, host, "/global");
+
+	// Cut the real connection with a valid edit ready to save. Even though
+	// the remote daemon is still running, the window cannot confirm a save.
+	open_remote_session_folder(&mut app, &name, "");
+	type_session_folder(&mut app, "~");
+	let port = server.port;
+	let stopped = Command::new("kill")
+		.args(["-TERM", &server.child.id().to_string()])
+		.status()
+		.expect("stop the host service");
+	assert!(stopped.success());
+	drop(server);
+	view_until(&mut app, "the remote link going offline", |app| {
+		let host = app.session.host(host)?;
+		matches!(host.link.state, HostState::Reconnecting { .. }).then_some(())
+	});
+	reject(&mut app, "an error after the disconnected save");
+	press(&mut app, Key::Escape);
+
+	let _server = serve(port);
+	view_until(&mut app, "the remote link returning", |app| {
+		let host = app.session.host(host)?;
+		(host.link.state == HostState::Connected).then_some(())
+	});
+	assert_eq!(app.session.space, remote);
+	open_remote_session_folder(&mut app, &name, "");
+	press(&mut app, Key::Escape);
+
+	app.session.switch_space(local);
+	app.render();
+	open_remote_session_folder(&mut app, &name, "");
 }
 
 #[test]

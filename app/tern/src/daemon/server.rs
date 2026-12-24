@@ -4224,14 +4224,11 @@ impl Daemon {
 		// "nothing to inherit" on another machine) is this machine's start
 		// folder, `~/…` expands here, and a directory that is gone starts
 		// the program at home.
-		let asked = if spawn.cwd == "~" {
+		let mut cwd = if spawn.cwd == "~" {
 			settings.start_folder_dir()
 		} else {
-			expand_home(&spawn.cwd)
+			spawn_cwd(&spawn.cwd)
 		};
-		let mut cwd = Some(asked)
-			.filter(|dir| dir.is_dir())
-			.unwrap_or_else(crate::session::home_dir);
 		let mut env = vec![
 			(String::from(IDENTITY_ENV), identity.to_env()),
 			(String::from(PANE_ENV), spawn.pane.to_string()),
@@ -4326,6 +4323,17 @@ impl Daemon {
 		term.screen_mut().set_tmux_control(true);
 		Ok(Spawned { term, program, args, cwd })
 	}
+}
+
+/// Resolves an explicitly requested working directory on the daemon's
+/// machine. A directory removed since it was chosen does not stop a launch.
+fn spawn_cwd(path: &str) -> PathBuf {
+	let dir = expand_home(path);
+	if dir.is_dir() {
+		return dir;
+	}
+	tracing::warn!(cwd = path, "the working directory is not a folder: starting at home");
+	crate::session::home_dir()
 }
 
 /// A program [`Daemon::spawn_term`] started: its terminal, and the program,

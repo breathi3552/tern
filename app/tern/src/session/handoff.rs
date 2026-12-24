@@ -202,7 +202,7 @@ impl Session {
 	/// shell tab, and the structure without them is published.
 	fn released(&mut self) {
 		if self.tabs.is_empty() {
-			let cwd = self.tab_dir(None);
+			let cwd = self.tab_dir();
 			self.open_tab_running(self.space, cwd, None);
 		}
 		self.touch();

@@ -422,7 +422,7 @@ fn fill(doc: &mut Document, input: NodeId, picker: &mut Listing) {
 	}
 	if let Source::Remote(client) = &picker.source {
 		let depth = Depth::Children { hidden: prefix.starts_with('.') };
-		let listing = client.list_dir(&dir_path.to_string_lossy(), depth, picker.kind == Kind::Dir);
+		let listing = client.list_dir(picker.asked.0.trim(), depth, picker.kind == Kind::Dir);
 		picker.pending = Some(Pending { listing, listed: Vec::new() });
 		return;
 	}
@@ -502,6 +502,7 @@ fn arrive(
 
 /// Shows remote listings that finished in the pickers waiting for them.
 pub fn poll(app: &mut Tern) {
+	crate::view::menus::poll_session_folder_save(app);
 	let editor = crate::view::menus::session_folder_picker(app);
 	let doc = &mut app.ui;
 	for &Picker { input } in app
@@ -544,7 +545,16 @@ pub fn poll(app: &mut Tern) {
 			let (dir, _) = split(doc.input_value(input));
 			expand(&dir, Some(Path::new("~"))).display().to_string()
 		});
-		arrive(doc, input, &mut picker, entries, &here, false, pending.listing.error());
+		let missing = pending.listing.error().map(|error| {
+			if editor.is_some_and(|editor| editor.input == input) {
+				if pending.listing.root().is_none() {
+					return tr!("cli.session_hosts.the_host_is_not_connected").into_owned();
+				}
+				return tr!("git.pathpick.value_does_not_exist", value = &here);
+			}
+			error
+		});
+		arrive(doc, input, &mut picker, entries, &here, false, missing);
 		doc.set_state(input, picker);
 	}
 }

@@ -406,6 +406,72 @@ fn a_session_start_folder_resolves_at_launch_and_keeps_its_raw_value() {
 	);
 }
 
+#[cfg(desktop)]
+#[test]
+fn an_older_remote_host_launches_unconfigured_tabs_but_refuses_session_start_folders() {
+	use crate::daemon::{
+		client::{self, Welcome},
+		identity::Identity,
+		wire::{Request, SESSION_START_FOLDER_LEVEL},
+	};
+
+	let (client, sent) = client::recording(SESSION_START_FOLDER_LEVEL, None);
+	let mut s = session();
+	s.settings.new_tabs = TabDir::Home;
+	s.settings.new_blocks = crate::settings::NewBlocks::Shell;
+	let host = s
+		.attach_client("test@folder.invalid", client.clone(), Welcome {
+			ids:      1 << 20,
+			layout:   None,
+			identity: Identity::local(),
+			conn:     1,
+			build:    None,
+			version:  SESSION_START_FOLDER_LEVEL,
+			plugins:  None,
+			window:   Some(String::new()),
+		})
+		.expect("a remote host");
+	s.set_wake(Wake::Noop);
+	assert_eq!(s.current_host(), host);
+	let space = s.space;
+	let started = || {
+		sent
+			.lock()
+			.iter()
+			.any(|request| matches!(request, Request::Spawn(_)))
+	};
+
+	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
+	sent.lock().clear();
+	let first = s.focus_id();
+	s.new_tab();
+	assert_ne!(s.focus_id(), first);
+	assert!(started(), "an override-free launch still reaches the old daemon");
+	assert!(!s.set_session_start_folder(space, "~"));
+
+	client.pretend_level(SESSION_START_FOLDER_LEVEL);
+	assert!(s.set_session_start_folder(space, "~"));
+	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
+	sent.lock().clear();
+	s.out.toasts.clear();
+	let previous = s.focus_id();
+	s.new_tab();
+	assert_eq!(s.focus_id(), previous, "the saved override must not start at the global folder");
+	assert!(!started());
+	assert!(
+		s.out
+			.toasts
+			.iter()
+			.any(|notice| notice.level == ToastLevel::Error),
+		"the unsupported launch is reported"
+	);
+
+	s.new_tab_in(PathBuf::from("an explicitly requested folder"));
+	assert_ne!(s.focus_id(), previous);
+	assert!(started(), "an explicit cwd still reaches the old daemon");
+	assert_eq!(s.space_of(space).and_then(|s| s.start_folder.as_deref()), Some("~"));
+}
+
 #[test]
 fn empty_sessions_reopen_in_their_own_last_folder() {
 	let mut s = session();
