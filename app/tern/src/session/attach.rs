@@ -638,28 +638,31 @@ pub struct Structure {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedSpace {
 	/// Id.
-	pub(crate) id:        u64,
+	pub(crate) id:           u64,
 	/// Name.
-	pub(crate) name:      String,
+	pub(crate) name:         String,
 	/// Its website data key ([`Space::key`]; older structures have none,
 	/// and get one as a window adopts them).
 	#[serde(default, skip_serializing_if = "String::is_empty")]
-	pub(crate) key:       String,
+	pub(crate) key:          String,
+	/// The session's raw Start folder expression ([`Space::start_folder`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) start_folder: Option<String>,
 	/// Locked against closing ([`Space::locked`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) locked:    bool,
+	pub(crate) locked:       bool,
 	/// Native IDs in the lock snapshot. Absent for pre-snapshot locks.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) protected: Option<Vec<u64>>,
+	pub(crate) protected:    Option<Vec<u64>>,
 	/// Folded in the vertical tab list ([`Space::folded`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) folded:    bool,
+	pub(crate) folded:       bool,
 	/// Its note (`note:<id>`; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) note:      Option<String>,
+	pub(crate) note:         Option<String>,
 	/// Its parked panes ([`Space::park`]; older structures have none).
 	#[serde(default, skip_serializing_if = "Park::is_empty")]
-	pub(crate) park:      Park,
+	pub(crate) park:         Park,
 }
 
 /// A saved [`Tab`].
@@ -2052,16 +2055,17 @@ impl Session {
 				.iter()
 				.filter(|s| on(s.id))
 				.map(|s| SavedSpace {
-					id:        native(s.id),
-					name:      s.name.clone(),
-					key:       s.key.clone(),
-					locked:    s.locked,
-					protected: s
+					id:           native(s.id),
+					name:         s.name.clone(),
+					key:          s.key.clone(),
+					start_folder: s.start_folder.clone(),
+					locked:       s.locked,
+					protected:    s
 						.locked
 						.then(|| s.protected.iter().copied().map(native).collect()),
-					folded:    s.folded,
-					note:      s.note.clone(),
-					park:      s.park.filter_map(|id| on(id).then_some(native(id))),
+					folded:       s.folded,
+					note:         s.note.clone(),
+					park:         s.park.filter_map(|id| on(id).then_some(native(id))),
 				})
 				.collect(),
 			space: space.map_or_default(native),
@@ -2317,7 +2321,7 @@ impl Session {
 				} else {
 					x.key
 				},
-				start_folder: None,
+				start_folder: x.start_folder,
 				locked:       x.locked,
 				protected:    x
 					.protected
