@@ -635,3 +635,145 @@ fn phone_edits_a_background_sessions_start_folder_without_activating_it() {
 	expect_focused_dir(&mut session, &global);
 	assert_eq!(session.app().session.space, target);
 }
+
+#[test]
+fn phone_remote_session_folder_edits_and_launches_on_the_target_host() {
+	use tern::session::hosts::{LOCAL, host_of};
+
+	let root = tempfile::tempdir().expect("loopback folders");
+	let current = root.path().join("current");
+	let project = root.path().join("project source");
+	let archive = root.path().join("project archive");
+	for dir in [&current, &project, &archive] {
+		std::fs::create_dir(dir).expect("test folder");
+	}
+	std::fs::write(root.path().join("project notes"), "").expect("a file, not a suggestion");
+	std::fs::write(project.join(".tern-cwd-marker"), "").expect("marker only the project contains");
+	let prefix = path_text(&root.path().join("project "));
+	let project_path = path_text(&project);
+	let archive_path = path_text(&archive);
+	let mut session = boot(&current, true);
+	run(&mut session, "home-indicator 34");
+	prefs(&mut session);
+	choose_policy(&mut session, "Start folder");
+	run(&mut session, "prefs close");
+	run(&mut session, "remote loopback tester@folder-box");
+	let host = session.app().session.current_host();
+	assert_ne!(host, LOCAL);
+	run(&mut session, "session rename API");
+	let foreground = session.app().session.space;
+	let foreground_pane = session.app().session.focus_id();
+	run(&mut session, "session new Website");
+	let target = session.app().session.space;
+	run(&mut session, "session switch API");
+
+	let expect_foreground = |session: &mut Session<Tern>| {
+		let s = &session.app().session;
+		assert_eq!((s.space, s.focus_id()), (foreground, foreground_pane));
+	};
+	let pick = |session: &mut Session<Tern>, expected: &[&str], path: &str| {
+		// A remote listing wakes the harness; a virtual delay alone need not
+		// give the daemon a chance to reply.
+		run(session, &format!("expect-node {PHONE_FOLDER_SUGGESTION}"));
+		let ui = &session.app().ui;
+		let mut rows: Vec<_> = ui
+			.query_all(PHONE_FOLDER_SUGGESTION)
+			.unwrap()
+			.into_iter()
+			.map(|row| ui.text_content(row))
+			.collect();
+		rows.sort_unstable();
+		assert_eq!(rows, expected);
+		tap_phone(session, PHONE_FOLDER_SUGGESTION, Some(path));
+		expect_phone_folder(session, path);
+	};
+	let done = |session: &mut Session<Tern>, label| {
+		// The incoming listing changes the sheet's height and moves Done.
+		run(session, "wait 500");
+		tap_phone(session, PHONE_FOLDER_DONE, Some(label));
+		// The host replies asynchronously and the sheet closes on a frame.
+		for _ in 0..20 {
+			if !tern::view::phone_sheet::is_open(session.app()) {
+				break;
+			}
+			run(session, "wait 50");
+		}
+		let app = session.app();
+		if tern::view::phone_sheet::is_open(app) {
+			let sheet = app.ui.query_all("#tn-ph-session-folder").unwrap()[0];
+			panic!("{label} left the editor open: {}", app.ui.text_content(sheet));
+		}
+		expect_foreground(session);
+	};
+	let launch = |session: &mut Session<Tern>, expected: &Path| {
+		tap_phone(session, ".ph-menu", None);
+		tap_phone(session, ".dw-space:not(.on) .dw-sadd", None);
+		expect_focused_dir(session, expected);
+		let s = &session.app().session;
+		assert_eq!(s.space, target);
+		assert_eq!(host_of(s.focus_id().expect("remote shell")), host);
+	};
+
+	const FRENCH_ACTION: &str = "Définir le dossier de démarrage de la session…";
+	run(&mut session, "locale fr");
+	open_phone_folder(&mut session, FRENCH_ACTION);
+	expect_phone_folder(&mut session, "");
+	type_phone_folder(&mut session, "", &prefix);
+	pick(&mut session, &[&archive_path, &project_path], &archive_path);
+	tap_phone(&mut session, "#ps-back", None);
+	tap_phone(&mut session, PHONE_FOLDER_ACTION, Some(FRENCH_ACTION));
+	expect_phone_folder(&mut session, "");
+	expect_foreground(&mut session);
+
+	type_phone_folder(&mut session, "", &format!("{prefix}s"));
+	pick(&mut session, &[&project_path], &project_path);
+	done(&mut session, "Terminer");
+	launch(&mut session, &project);
+	// Check what a program in the new remote shell can open relative to
+	// its cwd, not only the path displayed by the client.
+	let probe = if cfg!(windows) {
+		"if (Test-Path -LiteralPath .tern-cwd-marker) { 'tern-cwd:' + 'ok' }"
+	} else {
+		"test -f .tern-cwd-marker && echo tern-cwd:'ok'"
+	};
+	run(&mut session, &format!("run {probe:?} done"));
+	run(&mut session, "expect tern-cwd:ok");
+	run(&mut session, "session switch API");
+	run(&mut session, "locale en");
+
+	open_phone_folder(&mut session, SET_SESSION_FOLDER);
+	expect_phone_folder(&mut session, &project_path);
+	type_phone_folder(&mut session, &project_path, &format!("{prefix}a"));
+	pick(&mut session, &[&archive_path], &archive_path);
+	// The scenario changes the link status without tearing down the daemon,
+	// so opening the editor again can verify the refused save never landed.
+	run(&mut session, "remote state folder-box failed The connection went away");
+	run(&mut session, "expect-node \"#tn-ph-session-folder .ps-note\"");
+	assert!(
+		session
+			.app()
+			.ui
+			.query_all(PHONE_FOLDER_SUGGESTION)
+			.unwrap()
+			.is_empty(),
+		"an offline host must not show even the candidates that exist on this loopback client"
+	);
+	tap_phone(&mut session, PHONE_FOLDER_DONE, Some("Done"));
+	run(&mut session, "expect-node \"#tn-ph-session-folder [role=alert]\"");
+	expect_phone_folder(&mut session, &archive_path);
+	expect_foreground(&mut session);
+
+	tap_phone(&mut session, "#ps-back", None);
+	run(&mut session, "remote state folder-box connected");
+	tap_phone(&mut session, PHONE_FOLDER_ACTION, Some(SET_SESSION_FOLDER));
+	expect_phone_folder(&mut session, &project_path);
+	type_phone_folder(&mut session, &project_path, "   ");
+	done(&mut session, "Done");
+	// The loopback daemon reads this machine's host default; the window's
+	// initial directory and the Session override are both elsewhere.
+	launch(&mut session, &tern::settings::Settings::load().start_folder_dir());
+	run(&mut session, "session switch API");
+	open_phone_folder(&mut session, SET_SESSION_FOLDER);
+	expect_phone_folder(&mut session, "");
+	expect_foreground(&mut session);
+}

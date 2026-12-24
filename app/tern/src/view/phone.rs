@@ -138,6 +138,9 @@ impl Reaction for Phone {
 	fn react(app: &mut Tern, owner: NodeId, _: &(), change: Change) {
 		present_hello(app, owner);
 		super::phone_watch::sync(app);
+		if change == Change::Full {
+			super::phone_start_folder::sync_target(app);
+		}
 		// A screen update can change the focused terminal's dock or
 		// full-screen mode without moving focus (also on a tablet).
 		if change == Change::Screens && client(app) {

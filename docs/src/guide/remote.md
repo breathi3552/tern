@@ -167,6 +167,12 @@ app; `tern remote pair` prints one in a terminal. See
 [Tern on iPhone, iPad and Android](../guides/mobile.md) for getting
 the app, pairing and adding hosts by address.
 
+In the phone drawer, tap **…** beside a session and choose **Set session
+start folder...**. Suggestions come from that computer, not the phone.
+Tap **Done** to save `~` for your home there, or save an empty field to
+follow the computer's current **Global start folder**. If the connection
+drops, reconnect and reopen the editor to check what was saved.
+
 A paired computer reaches the phone while the app is closed: an agent that
 starts waiting for you sends a notification, and while agents work a Live
 Activity (iOS) or an ongoing notification (Android) shows what they do.

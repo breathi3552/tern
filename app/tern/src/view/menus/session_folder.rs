@@ -63,7 +63,8 @@ impl Target {
 		Ok((client, host.link.incarnation))
 	}
 
-	fn check(&self, app: &Tern) -> Result<(), Error> {
+	/// Rechecks the captured Session and host before using a directory result.
+	pub(in crate::view) fn check(&self, app: &Tern) -> Result<(), Error> {
 		if !app
 			.session
 			.space_of(self.id)
@@ -152,14 +153,17 @@ impl Save {
 }
 
 impl Error {
-	pub(in crate::view) fn show(self, app: &mut Tern) {
-		let message = match self {
+	pub(in crate::view) fn message(self) -> std::borrow::Cow<'static, str> {
+		match self {
 			Self::Gone => tr!("stage.session_link.the_session_is_gone"),
 			Self::Disconnected => tr!("cli.session_hosts.the_host_is_not_connected"),
 			Self::Unsupported => tr!("core.menus.session_start_folder_unsupported"),
 			Self::InvalidFolder => tr!("git.dialog.the_folder_does_not_exist"),
 			Self::NotSaved => tr!("core.menus.session_start_folder_not_saved"),
-		};
-		stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &message, "");
+		}
+	}
+
+	pub(in crate::view) fn show(self, app: &mut Tern) {
+		stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &self.message(), "");
 	}
 }
