@@ -515,6 +515,8 @@ fn pending_remote_folder_saves_leave_other_layout_edits_intact() {
 		]}"#;
 		let (client, sent) = client::recording(SESSION_START_FOLDER_LEVEL, None);
 		let mut s = session();
+		s.settings.new_tabs = TabDir::Home;
+		s.settings.new_blocks = crate::settings::NewBlocks::Shell;
 		let host = s
 			.attach_client("test@folder.invalid", client.clone(), Welcome {
 				ids:      1 << 20,
