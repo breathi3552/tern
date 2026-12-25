@@ -615,6 +615,13 @@ fn phone_edits_a_background_sessions_start_folder_without_activating_it() {
 	assert_eq!(session.app().session.space, foreground);
 	tap_phone(&mut session, PHONE_FOLDER_DONE, Some("Terminer"));
 
+	// The top bar's Terminal tile should use the same override as the drawer.
+	run(&mut session, "session switch Website");
+	tap_phone(&mut session, "#tn-ph-tools .ph-add", None);
+	run(&mut session, "wait 500");
+	tap_phone(&mut session, ".pn-new .ps-tile[data-key='terminal']", None);
+	expect_focused_dir(&mut session, &website);
+	run(&mut session, "session switch API");
 	tap_phone(&mut session, ".ph-menu", None);
 	tap_phone(&mut session, ".dw-space:not(.on) .dw-sadd", None);
 	expect_focused_dir(&mut session, &website);
