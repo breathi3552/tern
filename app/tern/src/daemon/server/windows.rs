@@ -324,6 +324,32 @@ pub(super) fn keeps_sessions(layout: &str) -> bool {
 		})
 }
 
+/// Reads just the saved session ids and folders, leaving panes, tabs
+/// and other layout data opaque.
+fn session_folder(layout: &str, session: u64) -> Option<PathBuf> {
+	#[derive(serde::Deserialize)]
+	struct Saved<'a> {
+		#[serde(borrow)]
+		spaces: Vec<Folder<'a>>,
+	}
+
+	#[derive(serde::Deserialize)]
+	struct Folder<'a> {
+		id:           u64,
+		#[serde(default, borrow)]
+		start_folder: std::borrow::Cow<'a, str>,
+	}
+
+	let saved: Saved<'_> = serde_json::from_str(layout).ok()?;
+	let path = saved
+		.spaces
+		.into_iter()
+		.find(|space| space.id == session)?
+		.start_folder;
+	(!path.trim().is_empty())
+		.then(|| crate::settings::start_folder_in(&path, &crate::session::home_dir()))
+}
+
 /// Older windows rewrite an opaque layout and drop fields they don't read.
 /// Keep only the folders of sessions still present under the same id and
 /// key, without interpreting (and possibly dropping) unrelated layout data.
@@ -900,6 +926,22 @@ impl Daemon {
 			.clients
 			.get(&id)
 			.map_or_default(|c| c.key.window.clone())
+	}
+
+	/// The saved Start folder of a session visible from `from`, in this
+	/// host's session ids. An aggregate window sees the saved parts
+	/// individually; it need not merge or copy them to start a pane.
+	pub(super) fn session_start_folder(&self, from: u64, session: u64) -> Option<PathBuf> {
+		let key = &self.clients.get(&from)?.key;
+		let layouts = &self.windows.layouts;
+		if key.every {
+			layouts
+				.iter()
+				.filter(|(window, _)| key.sees(window))
+				.find_map(|(_, layout)| session_folder(layout, session))
+		} else {
+			session_folder(layouts.get(&key.window)?, session)
+		}
 	}
 
 	/// Whether client `from` may set the host's default theme, surface

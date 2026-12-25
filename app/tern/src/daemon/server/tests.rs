@@ -1397,6 +1397,61 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 }
 
 #[test]
+fn start_folder_spawn_uses_the_target_session_in_visible_windows_only() {
+	let run = tempfile::tempdir().unwrap();
+	let project = run.path().join("project files");
+	let (_wakeup, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+	let mut open = |id, window: &str, every| {
+		let inbox = join(&mut daemon, id);
+		daemon.note(Note::Request(id, Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind: ClientKind::Window,
+			window: window.into(),
+			fresh: false,
+			every,
+		}));
+		inbox
+	};
+	let _first = open(1, "", false);
+	let _second = open(2, "2", false);
+	let _phone = open(3, "", true);
+	let layout = serde_json::json!({"space": 8, "spaces": [
+		{"id": 8, "name": "Active", "start_folder": "~"},
+		{"id": 9, "name": "Target", "start_folder": project},
+	]});
+	daemon.note(Note::Request(2, Request::Layout(layout.to_string())));
+	let mut launch = |from, pane, session| {
+		daemon.note(Note::Request(
+			from,
+			Request::Spawn(Spawn {
+				pane,
+				cwd: "~".into(),
+				folder_of: Some(session),
+				program: if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into(),
+				args: Vec::new(),
+				cols: 80,
+				rows: 24,
+				theme: None,
+				keep_open: false,
+				prompt: None,
+				plugin: None,
+				limits: None,
+				reopens: None,
+			}),
+		));
+		daemon.panes[&pane].cwd.clone()
+	};
+	assert_eq!(launch(3, 10, 9), crate::session::home_dir());
+	std::fs::create_dir(&project).unwrap();
+	assert_eq!(launch(2, 11, 9), project);
+	assert_eq!(launch(3, 12, 9), project);
+	assert_eq!(launch(1, 13, 9), Settings::load().start_folder_dir());
+	assert_eq!(launch(2, 14, 8), crate::session::home_dir());
+}
+
+#[test]
 fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
 	use serde_json::{Value, json};
 
@@ -3299,6 +3354,7 @@ fn a_load_session_measures_the_panes_programs_alone() {
 			plugin: None,
 			limits: None,
 			reopens: None,
+			folder_of: None,
 		}),
 	));
 	let send = |daemon: &mut Daemon, request: &ProcsRequest| {
@@ -3729,6 +3785,7 @@ fn the_socket_is_private_and_requests_wait_for_the_hello() {
 		plugin:    None,
 		limits:    None,
 		reopens:   None,
+		folder_of: None,
 	};
 	wire::write_frame(&mut early, &Request::Spawn(spawn).frame().expect("frame")).expect("write");
 	assert!(wire::read_frame(&mut early).is_err(), "dropped without an answer");
@@ -3813,6 +3870,7 @@ fn a_spawn_never_replaces_a_running_pane() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	let pid = |daemon: &Daemon| daemon.panes.get(&pane).and_then(|p| p.term.child_pid());
 	daemon.note(Note::Request(1, Request::Spawn(spawn.clone())));
@@ -3879,6 +3937,7 @@ fn a_reopened_agent_block_resumes_its_chat_and_else_starts_afresh() {
 		plugin: None,
 		limits: None,
 		reopens,
+		folder_of: None,
 	};
 	let args = |daemon: &Daemon, pane: u64| daemon.panes[&pane].args.clone();
 
@@ -3988,6 +4047,7 @@ fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	let has = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
@@ -4122,6 +4182,7 @@ fn a_password_prompt_at_the_end_of_a_long_burst_reaches_the_windows() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	// `run_until` skips the loop's periodic poll: only the batch that
@@ -4187,6 +4248,7 @@ fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	run_until(&mut daemon, &wakeup, &[&first], |_, seen| {
@@ -4280,6 +4342,7 @@ fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -4405,6 +4468,7 @@ fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	assert!(daemon.prompts.tracks(pane), "a preset's pane is computed");
@@ -4589,6 +4653,7 @@ fn terminal_color_replies_follow_the_active_viewer_and_survive_its_departure() {
 			plugin: None,
 			limits: None,
 			reopens: None,
+			folder_of: None,
 		}),
 	);
 	run_until(&mut daemon, &wakeup, &[], |_, _| heard_at.exists());
@@ -4694,6 +4759,7 @@ fn a_pane_two_windows_show_takes_one_windows_size_and_its_surface_hears_only_tha
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -6130,6 +6196,7 @@ fn a_pane_a_pulling_window_starts_is_in_sync_there_and_reaches_the_others_blank(
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	let (window, _) = crate::daemon::client::recording(wire::VERSION, None);
 	let mirror = window.spawn(spawn.clone(), stencil_term::Config::default());
@@ -6831,6 +6898,7 @@ fn sleepy_daemon(dir: &Path, command: &str) -> (Wakeup, Daemon, Frames, PathBuf)
 			plugin:    None,
 			limits:    None,
 			reopens:   None,
+			folder_of: None,
 		}),
 	);
 	run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -7097,6 +7165,7 @@ mod hibernation {
 			plugin:    None,
 			limits:    None,
 			reopens:   None,
+			folder_of: None,
 		}
 	}
 

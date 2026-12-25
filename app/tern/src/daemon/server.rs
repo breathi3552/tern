@@ -2558,8 +2558,14 @@ impl Daemon {
 					self.tell_viewers();
 				}
 			},
-			Request::Spawn(spawn) => {
+			Request::Spawn(mut spawn) => {
 				self.spend(from);
+				if let Some(session) = spawn.folder_of {
+					let cwd = self
+						.session_start_folder(from, session)
+						.unwrap_or_else(|| Settings::load().start_folder_dir());
+					spawn.cwd = cwd.to_string_lossy().into_owned();
+				}
 				self.spawn(from, &spawn, false, 0);
 			},
 			Request::RestartPane { id, spawn } => {
@@ -4220,14 +4226,10 @@ impl Daemon {
 			(spawn.program.clone(), spawn.args.clone())
 		};
 		let sandbox = crate::limits::confine(spawn.limits.as_ref(), &self.socket.to_string_lossy())?;
-		// Bare `~` is the daemon's global start folder for ordinary programs.
-		// A Session expression instead interprets `~` as the user's home.
-		let mut cwd = spawn_cwd(spawn, || {
-			if spawn.cwd == "~" {
-				settings.start_folder_dir()
-			} else {
-				expand_home(&spawn.cwd)
-			}
+		let mut cwd = spawn_cwd(if spawn.cwd == "~" {
+			settings.start_folder_dir()
+		} else {
+			expand_home(&spawn.cwd)
 		});
 		let mut env = vec![
 			(String::from(IDENTITY_ENV), identity.to_env()),
@@ -4325,15 +4327,13 @@ impl Daemon {
 	}
 }
 
-/// Expands a Session's expression on its host. Ordinary terminal and
-/// plugin launches each retain their original path and fallback rules.
-fn spawn_cwd(spawn: &Spawn, ordinary: impl FnOnce() -> PathBuf) -> PathBuf {
-	if let Some(path) = Spawn::session_folder(&spawn.cwd) {
-		return crate::settings::start_folder_in(path, &crate::session::home_dir());
+/// Falls back to the current user's home if the launch directory is gone.
+fn spawn_cwd(dir: PathBuf) -> PathBuf {
+	if dir.is_dir() {
+		dir
+	} else {
+		crate::session::home_dir()
 	}
-	Some(ordinary())
-		.filter(|dir| dir.is_dir())
-		.unwrap_or_else(crate::session::home_dir)
 }
 
 /// A program [`Daemon::spawn_term`] started: its terminal, and the program,

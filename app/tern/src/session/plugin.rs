@@ -181,10 +181,10 @@ impl Session {
 	) -> Option<u64> {
 		let plugin = self.plugin_pane(host, kind, args)?;
 		let cwd = match cwd {
-			Some(path) => super::WorkDir::new(path),
+			Some(path) => path.into(),
 			None if host == self.current_host() => self.implicit_launch_dir(),
-			None if host == hosts::LOCAL => super::WorkDir::new(self.local_home()),
-			None => super::WorkDir::new(hosts::remote_home()),
+			None if host == hosts::LOCAL => self.local_home().into(),
+			None => hosts::remote_home().into(),
 		};
 		// A tab's entire layout belongs to one host. Resolve the requested
 		// placement only after restoring that host's current session.

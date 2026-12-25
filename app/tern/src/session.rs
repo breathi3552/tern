@@ -1533,13 +1533,18 @@ impl Session {
 	/// `host` in `cwd`, bound for tab `into` ([`Self::add_pane_on`]): a
 	/// shell or agent block, or a chooser asking which block to open
 	/// ([`chooser`]).
-	fn add_new_block(&mut self, host: hosts::HostId, cwd: WorkDir, into: Option<usize>) -> u64 {
+	fn add_new_block(
+		&mut self,
+		host: hosts::HostId,
+		cwd: impl Into<WorkDir>,
+		into: Option<usize>,
+	) -> u64 {
 		match self.settings.new_blocks.kind() {
 			Some(kind) => {
 				let command = self.command(kind);
 				self.add_pane_on(host, cwd, command, None, into)
 			},
-			None => self.add_chooser(host, cwd),
+			None => self.add_chooser(host, cwd.into()),
 		}
 	}
 
@@ -1551,7 +1556,7 @@ impl Session {
 		command: Option<String>,
 		into: Option<usize>,
 	) -> u64 {
-		self.add_pane_on(host, WorkDir::new(cwd), command, None, into)
+		self.add_pane_on(host, cwd, command, None, into)
 	}
 
 	/// Adds a block on host `host` in `cwd` running `command` (`None`: the
@@ -1562,12 +1567,13 @@ impl Session {
 	fn add_pane_on(
 		&mut self,
 		host: hosts::HostId,
-		cwd: WorkDir,
+		cwd: impl Into<WorkDir>,
 		command: Option<String>,
 		plugin: Option<PluginPane>,
 		into: Option<usize>,
 	) -> u64 {
 		let id = self.id_on(host);
+		let cwd = cwd.into();
 		tracing::debug!(id, host, path = %cwd.path.display(), "pane created");
 		self.push_pane(Pane { plugin, ..Pane::starting(id, cwd, command) });
 		if self.wakes.ready {
@@ -1693,7 +1699,7 @@ impl Session {
 			});
 			return;
 		}
-		if pane.dir.session_folder
+		if pane.dir.session_folder.is_some()
 			&& let Some(daemon) = daemon
 			&& daemon.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL
 		{
@@ -1714,7 +1720,8 @@ impl Session {
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
-				cwd: pane.dir.spawn_path(),
+				cwd: stencil_files::proto::path_string(&pane.dir.path),
+				folder_of: pane.dir.session_folder.take(),
 				program,
 				args,
 				cols,
@@ -1938,43 +1945,46 @@ impl Session {
 	/// Opens a tab with one pane where [`Settings::new_tabs`] says: the
 	/// focused pane's directory, or the session's Start folder.
 	pub fn new_tab(&mut self) {
-		if let Some(cwd) = self.new_tab_start_dir() {
-			let pane = self.add_new_block(self.current_host(), cwd, None);
-			self.place_tab(self.space, pane);
-		}
+		self.open_new_tab(false);
 	}
 
 	/// Opens an ordinary New Tab as a shell, regardless of the configured
 	/// block type. Used by the phone's Terminal tile.
 	pub(crate) fn new_tab_terminal(&mut self) {
-		if let Some(cwd) = self.new_tab_start_dir() {
-			let pane = self.add_pane_on(hosts::host_of(self.space), cwd, None, None, None);
-			self.place_tab(self.space, pane);
-		}
+		self.open_new_tab(true);
 	}
 
-	fn new_tab_start_dir(&mut self) -> Option<WorkDir> {
-		let folder = self
-			.space_of(self.space)
-			.and_then(|space| space.start_folder.as_deref());
-		let dir = self.tab_dir_with(folder);
+	fn open_new_tab(&mut self, terminal: bool) {
+		let mut dir = self.tab_dir_with(Some(self.space));
 		let host = self.current_host();
-		if !dir.session_folder || self.supports_space_start_folder(host) {
-			return Some(dir);
+		if dir.session_folder.is_some() && !self.supports_space_start_folder(host) {
+			if self
+				.space_of(self.space)
+				.is_some_and(|s| s.start_folder.is_some())
+			{
+				let sub = if self.screen_client(host).is_some() {
+					stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned()
+				} else {
+					let name = self.host(host).map_or("", |h| h.name.as_str());
+					stencil_i18n::tr!("cli.session.not_connected_to", name = name)
+				};
+				self.out.toasts.push(Toast {
+					level: ToastLevel::Error,
+					text: stencil_i18n::tr!("core.commands.new_tab").into_owned(),
+					sub,
+					pane: None,
+				});
+				return;
+			}
+			// Older hosts understand only the global default.
+			dir.session_folder = None;
 		}
-		let sub = if self.screen_client(host).is_some() {
-			stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned()
+		let pane = if terminal {
+			self.add_pane_on(host, dir, None, None, None)
 		} else {
-			let name = self.host(host).map_or("", |h| h.name.as_str());
-			stencil_i18n::tr!("cli.session.not_connected_to", name = name)
+			self.add_new_block(host, dir, None)
 		};
-		self.out.toasts.push(Toast {
-			level: ToastLevel::Error,
-			text: stencil_i18n::tr!("core.commands.new_tab").into_owned(),
-			sub,
-			pane: None,
-		});
-		None
+		self.place_tab(self.space, pane);
 	}
 
 	/// A current or last directory takes precedence over both start folders.
@@ -2005,23 +2015,32 @@ impl Session {
 		self.tab_dir_with(None).path
 	}
 
-	/// Only ordinary New Tab supplies a session override. Inheritance and
-	/// worktree handling are identical for all tab launches.
-	fn tab_dir_with(&self, folder: Option<&str>) -> WorkDir {
-		let cwd = match (self.inherited_tab_dir(), folder) {
+	/// Only an ordinary New Tab can use its session's Start folder.
+	fn tab_dir_with(&self, space: Option<u64>) -> WorkDir {
+		let host = self.current_host();
+		let cwd = match (self.inherited_tab_dir(), space) {
 			(Some(dir), _) => dir.to_owned(),
-			(None, None) => self.tab_home(),
-			(None, Some(path)) if hosts::on_this_machine(self.current_host()) => {
-				crate::settings::start_folder_in(path, &self.user_home)
+			(None, Some(id)) if !hosts::on_this_machine(host) => {
+				return WorkDir {
+					session_folder: Some(hosts::native(id)),
+					..hosts::remote_home().into()
+				};
 			},
-			(None, Some(path)) => return WorkDir::session_folder(path.trim()),
+			(None, Some(id)) => self
+				.space_of(id)
+				.and_then(|s| s.start_folder.as_deref())
+				.map_or_else(
+					|| self.local_home(),
+					|path| crate::settings::start_folder_in(path, &self.user_home),
+				),
+			_ => self.tab_home(),
 		};
 		// omp's session worktrees go when their session ends.
 		#[cfg(desktop)]
 		if self.settings.new_tabs == TabDir::Focused && self.current_host() == hosts::LOCAL {
-			return WorkDir::new(crate::omp::worktree::new_tab_dir(cwd, &self.git));
+			return crate::omp::worktree::new_tab_dir(cwd, &self.git).into();
 		}
-		WorkDir::new(cwd)
+		cwd.into()
 	}
 
 	/// Opens a tab in the current space with one pane running `launch`. An
@@ -2035,7 +2054,7 @@ impl Session {
 			None => None,
 		};
 		let cwd = launch.cwd.unwrap_or_else(|| self.tab_dir());
-		let pane = self.add_pane_on(host, WorkDir::new(cwd), launch.command, plugin, None);
+		let pane = self.add_pane_on(host, cwd, launch.command, plugin, None);
 		self.open_split(None, pane, None);
 		Some(pane)
 	}
@@ -2073,7 +2092,7 @@ impl Session {
 			None => None,
 		};
 		if self.indivisible(target) || plugin.as_ref().is_some_and(|p| p.fullscreen) {
-			let pane = self.add_pane_on(host, WorkDir::new(cwd), launch.command, plugin, None);
+			let pane = self.add_pane_on(host, cwd, launch.command, plugin, None);
 			let (id, space) = (self.id_on(host), self.tabs[at].space);
 			if self.nav.active == at && self.tab().is_some() {
 				self.add_tab(id, space, pane);
@@ -2083,7 +2102,7 @@ impl Session {
 			self.touch();
 			return Some(pane);
 		}
-		let pane = self.add_pane_on(host, WorkDir::new(cwd), launch.command, plugin, Some(at));
+		let pane = self.add_pane_on(host, cwd, launch.command, plugin, Some(at));
 		let split = self.id_on(host);
 		let tab = &mut self.tabs[at];
 		tab.root.insert(target, pane, split, dir);
@@ -2195,7 +2214,7 @@ impl Session {
 	/// ([`Self::add_new_block`]), and makes it active.
 	fn open_tab(&mut self, space: u64, cwd: PathBuf) {
 		let host = hosts::host_of(space);
-		let pane = self.add_new_block(host, WorkDir::new(cwd), None);
+		let pane = self.add_new_block(host, cwd, None);
 		self.place_tab(space, pane);
 	}
 
@@ -2272,7 +2291,7 @@ impl Session {
 			self.new_tab_in(cwd);
 			return;
 		};
-		let pane = self.add_new_block(self.current_host(), WorkDir::new(cwd), Some(self.nav.active));
+		let pane = self.add_new_block(self.current_host(), cwd, Some(self.nav.active));
 		let split = self.id();
 		if let Some(tab) = self.tab_mut() {
 			tab.root.split(focus, pane, split, axis);
@@ -2438,15 +2457,14 @@ impl Session {
 		}
 	}
 
-	/// A block the user chooses for a New Tab inherits the chooser's
-	/// Session expression. Ordinary implicit launches still use start_dir.
+	/// A chooser's selection keeps its session lookup until the block starts.
 	fn implicit_launch_dir(&self) -> WorkDir {
 		if let Some(pane) = self.focused()
 			&& self.nav.choosing == Some(pane.id)
 		{
 			return pane.dir.clone();
 		}
-		WorkDir::new(self.start_dir())
+		self.start_dir().into()
 	}
 
 	/// Opens a `kind` block beside the focused pane, in its directory (no
@@ -2470,7 +2488,7 @@ impl Session {
 		command: String,
 		placement: Option<AgentPlacement>,
 	) -> u64 {
-		self.open_agent(WorkDir::new(cwd), Some(command), placement)
+		self.open_agent(cwd.into(), Some(command), placement)
 	}
 
 	/// Opens an agent block running `command` (`tern acp <id>`) in the
@@ -3406,6 +3424,10 @@ impl Session {
 		if space.start_folder.as_deref() != path {
 			space.start_folder = path.map(str::to_owned);
 			self.touch();
+			// Queue the ordinary layout before a new tab can ask the host for it.
+			if !hosts::on_this_machine(host) {
+				self.publish();
+			}
 		}
 		true
 	}

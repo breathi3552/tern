@@ -328,7 +328,7 @@ fn session_start_folder_changes_only_eligible_tabs_in_that_session() {
 
 #[cfg(desktop)]
 #[test]
-fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
+fn remote_session_start_folders_use_host_session_ids_and_require_peer_support() {
 	use crate::daemon::{
 		client::{self, Welcome},
 		identity::Identity,
@@ -356,7 +356,7 @@ fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 	let space = s.space;
 	let spawned_dir = || {
 		sent.lock().drain(..).find_map(|request| match request {
-			Request::Spawn(spawn) => Some(spawn.cwd),
+			Request::Spawn(spawn) => Some((spawn.cwd, spawn.folder_of)),
 			_ => None,
 		})
 	};
@@ -365,7 +365,7 @@ fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 	sent.lock().clear();
 	// Bare ~ is the daemon's configured default, not the user's home.
 	s.new_tab();
-	assert_eq!(spawned_dir().as_deref(), Some("~"));
+	assert_eq!(spawned_dir(), Some(("~".into(), None)));
 	assert!(!s.set_session_start_folder(space, "~"));
 
 	client.pretend_level(SESSION_START_FOLDER_LEVEL);
@@ -375,14 +375,37 @@ fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 	{
 		assert!(s.set_session_start_folder(space, expression));
 		launch(&mut s);
-		assert_eq!(spawned_dir(), Some(format!("\0session-folder:{expression}")));
+		let requests = sent.lock();
+		let Some(Request::SwapLayout { json, .. }) = requests
+			.iter()
+			.find(|r| matches!(r, Request::SwapLayout { .. } | Request::Spawn(_)))
+		else {
+			panic!("the new folder must reach the host before launch")
+		};
+		let layout: attach::Structure = serde_json::from_str(json).unwrap();
+		let saved = layout
+			.spaces
+			.iter()
+			.find(|s| s.id == hosts::native(space))
+			.unwrap();
+		assert_eq!(saved.start_folder.as_deref(), Some(expression));
+		drop(requests);
+		assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(space)))));
 	}
 
 	// The identical spelling can also come from a PathBuf built on the
 	// client, as Git's subdirectory launch does.
 	s.new_tab_with(Launch { cwd: Some(PathBuf::from(raw)), ..Launch::default() });
 	let expected = if cfg!(windows) { "/srv/one/two" } else { raw };
-	assert_eq!(spawned_dir().as_deref(), Some(expected));
+	assert_eq!(spawned_dir(), Some((expected.into(), None)));
+
+	s.settings.new_blocks = crate::settings::NewBlocks::Ask;
+	s.new_tab();
+	let chooser = s.focus_id().unwrap();
+	s.await_choice(chooser);
+	s.new_block(BlockKind::Shell);
+	assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(space)))));
+	s.settings.new_blocks = crate::settings::NewBlocks::Shell;
 
 	assert!(s.set_session_start_folder(space, "~"));
 	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
@@ -400,7 +423,7 @@ fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 	);
 
 	s.new_tab_in(PathBuf::from("an explicitly requested folder"));
-	assert_eq!(spawned_dir().as_deref(), Some("an explicitly requested folder"));
+	assert_eq!(spawned_dir(), Some(("an explicitly requested folder".into(), None)));
 }
 
 #[cfg(desktop)]
