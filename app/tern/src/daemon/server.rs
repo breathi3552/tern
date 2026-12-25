@@ -4328,7 +4328,7 @@ impl Daemon {
 /// Expands a Session's expression on its host. Ordinary terminal and
 /// plugin launches each retain their original path and fallback rules.
 fn spawn_cwd(spawn: &Spawn, ordinary: impl FnOnce() -> PathBuf) -> PathBuf {
-	if let Some(path) = spawn.session_folder() {
+	if let Some(path) = Spawn::session_folder(&spawn.cwd) {
 		return crate::settings::start_folder_in(path, &crate::session::home_dir());
 	}
 	Some(ordinary())

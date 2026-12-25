@@ -45,7 +45,7 @@ use crate::{
 };
 
 pub(super) mod session_folder;
-use session_folder::{Save, Target};
+use session_folder::Target;
 
 /// Most spelling guesses the pane menu offers (as text fields do).
 const MAX_GUESSES: usize = 5;
@@ -165,9 +165,8 @@ enum Renaming {
 
 /// A desktop editor's captured session, input and pending submission.
 struct SessionFolder {
-	target:  Target,
-	picker:  super::git::pathpick::Picker,
-	pending: Option<Save>,
+	target: Target,
+	picker: super::git::pathpick::Picker,
 }
 
 impl Menus {
@@ -1926,14 +1925,13 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		source:      target.source(),
 		on_change:   Rc::new(move |app, _| {
 			if let Some(editor) = app.ui.state_mut::<SessionFolder>(pop) {
-				Save::cancel_validation(&mut editor.pending);
+				editor.target.cancel_validation();
 			}
 		}),
 	});
 	let input = picker.input;
 	app.ui.set_attr(input, "aria-label", label.into_owned());
-	app.ui
-		.set_state(pop, SessionFolder { target, picker, pending: None });
+	app.ui.set_state(pop, SessionFolder { target, picker });
 	app.ui.set_attr(input, "enterkeyhint", "done");
 	// This runs after pathpick's input handler. Enter that selects a
 	// completion never reaches the editor; that selection is only a draft.
@@ -1949,8 +1947,7 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		}
 		ev.prevent();
 		ev.stop();
-		let text = doc.input_value(input).to_owned();
-		super::defer(doc, move |app| commit_session_start_folder(app, pop, &text));
+		super::defer(doc, move |app| update_session_folder(app, pop, true));
 	});
 	app.ui.on_event(input, EventKind::Blur, move |doc, _| {
 		super::defer(doc, move |app| cancel_editor(app, pop));
@@ -1961,43 +1958,18 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 	app.ui.focus(input);
 }
 
-fn commit_session_start_folder(app: &mut Tern, pop: NodeId, value: &str) {
-	if app.menus.editor != Some(pop) {
-		return;
-	}
-	let Some(mut editor) = app.ui.take_state::<SessionFolder>(pop) else {
-		return;
-	};
-	if editor.target.host_switched(app) {
-		app.ui.set_state(pop, editor);
-		cancel_editor(app, pop);
-		return;
-	}
-	if editor.pending.is_some() {
-		app.ui.set_state(pop, editor);
-		return;
-	}
-	match editor.target.save(app, value) {
-		Ok(None) => cancel_editor(app, pop),
-		Ok(pending) => {
-			editor.pending = pending;
-			app.ui.set_state(pop, editor);
-		},
-		Err(error) => {
-			app.ui.set_state(pop, editor);
-			error.show(app);
-		},
+fn poll_session_folder(app: &mut Tern) {
+	if let Some(pop) = app.menus.editor {
+		update_session_folder(app, pop, false);
 	}
 }
 
-/// Settles only the mounted editor's listing and submission, on its captured
-/// host.
-fn poll_session_folder(app: &mut Tern) {
+fn update_session_folder(app: &mut Tern, pop: NodeId, submit: bool) {
 	use super::git::pathpick;
 
-	let Some(pop) = app.menus.editor else {
+	if app.menus.editor != Some(pop) {
 		return;
-	};
+	}
 	let Some(editor) = app.ui.state::<SessionFolder>(pop) else {
 		return;
 	};
@@ -2006,13 +1978,16 @@ fn poll_session_folder(app: &mut Tern) {
 		return;
 	}
 	let picker = editor.picker;
-	if let Some(pending) = &editor.pending {
-		let same_draft = app.ui.input_value(picker.input) == pending.value();
+	if submit || editor.target.saving() {
 		let mut editor = app
 			.ui
 			.take_state::<SessionFolder>(pop)
-			.expect("pending editor");
-		let result = editor.target.poll(app, &mut editor.pending, same_draft);
+			.expect("live editor");
+		let result = if submit {
+			editor.target.submit(app, picker.input)
+		} else {
+			editor.target.poll(app, picker.input)
+		};
 		app.ui.set_state(pop, editor);
 		match result {
 			Ok(true) => {
@@ -2022,6 +1997,9 @@ fn poll_session_folder(app: &mut Tern) {
 			Err(error) => error.show(app),
 			Ok(false) => {},
 		}
+	}
+	if submit {
+		return;
 	}
 	let editor = app.ui.state::<SessionFolder>(pop).expect("live editor");
 	if editor.target.check(app).is_ok() {
