@@ -36,15 +36,14 @@ The Ghostty and kitty presets (Settings › Keyboard › Preset) bind them that
 way too.
 
 Settings › General › Tabs and splits sets what new tabs and splits start
-(a shell, an agent, or **Ask every time**). **New tabs start in** is a separate
-choice: **Current directory** inherits the focused pane's directory when
-available; **Start folder** uses the [session's start folder](#sessions)
-if set, otherwise the computer's **Global start folder**. In the native
-desktop app, use that field to set the default for the computer named
-under it, or leave it empty to use its home folder. Mobile and web retain
-the **New tabs start in** choice. Splits inherit the block's directory
-when available. Whenever a launch falls back to **Start folder**, the
-session's folder takes precedence. An explicit directory always wins.
+(a shell, an agent, or **Ask every time**). **New tabs start in** lets you
+choose between **Current directory** and **Start folder**. Splits inherit
+the directory of the block they split when available.
+
+Whenever Tern uses **Start folder**, it looks for the [session's own
+folder](#session-start-folder) first, then the computer's **Global start
+folder**. Set the latter in the desktop app or leave it empty to use your
+home folder. An explicitly chosen directory always takes precedence.
 
 With **Ask every time**, a new tab or split opens a block chooser where the
 block will stand: the terminal, the agent, the browser, note, database,
@@ -134,42 +133,6 @@ they say. While Files has focus, ⇧⌘N makes a new folder there instead.
 **Lock session** keeps a session from being closed. With tabs down the side,
 drag a tab onto another session on the same computer to move it there.
 
-Choose **Set session start folder…** in the command palette to give the
-current session its own start folder. Type a path or pick a suggestion,
-then press Enter to save. Esc discards the edit. Clear the field and press
-Enter to follow the computer's **Global start folder** again. This changes
-only which folder Tern uses for **Start folder**, not when it uses it.
-
-To edit another session without switching to it, select its row in
-**Switch session…** or the command palette's **All** scope. Click the folder
-icon beside the pencil or press F3. F2 still renames the selected session.
-
-With side tabs, right-click a session heading and choose **Set session
-start folder…** to edit that session without switching to it. The heading's
-**+** and its **New tab** menu item open a tab in that session. When **New
-tabs start in** is set to **Start folder**, both use that session's folder
-or, if it has none, its computer's **Global start folder**.
-
-On a phone, open the drawer, tap **…** beside the session name, then
-**Set session start folder...**. Tap a suggestion to fill the field, then
-tap **Done** to save or go back to discard the edit. To follow the default
-again, empty the field and tap **Done**. On a wider tablet, use the folder
-icon in **Switch session...** and confirm with the keyboard's Return key.
-
-For a remote session, choose a folder on the remote computer. It resolves
-relative paths from your home there. Enter `~` for that home, even if the
-computer has a different **Global start folder**. Leave the field empty
-to follow that computer's default instead.
-
-Suggestions are optional. You can save a path that doesn't exist yet.
-If the path isn't a directory when Tern opens a new tab there, Tern warns
-you and opens it in your home directory without changing the saved path.
-
-The folder stays with the session across renames and restarts, even if
-you keep the session empty. Restoring a tab doesn't change its directory.
-Deleting the session also removes its start folder setting; a new session
-with the same name starts without one.
-
 With **New tabs start in** set to **Current directory**, an empty session
 remembers its last directory for new tabs until you close the window.
 
@@ -181,6 +144,25 @@ switches to that session and focuses the pane.
 Settings › Sessions › This window › Clicking another session's tab sets
 whether clicking a tab of another session in the side tabs switches to it
 at once.
+
+### Session start folder
+
+Choose **Set session start folder…** from the command palette or a session
+heading's right-click menu. To edit another session without switching
+to it, select its row in **Switch session…** or the palette's **All** scope
+and press F3 or click the folder icon.
+
+Type a path or pick a suggestion. Press Enter to save or Esc to cancel.
+Clear the field to follow **Global start folder** again. For [phones and
+tablets](remote.md#phones-and-tablets), use the session menu or switcher.
+
+The session's computer resolves relative paths from your home folder.
+Enter `~` to use that folder even if the global default points elsewhere.
+If the path isn't a directory at launch, Tern warns you and uses your
+home folder without changing the saved path.
+
+The setting survives renames and restarts, even for an empty session.
+It doesn't move existing tabs or carry over to a new session of the same name.
 
 ## The session daemon
 
