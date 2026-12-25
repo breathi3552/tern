@@ -180,11 +180,18 @@ impl Session {
 		how: Where,
 	) -> Option<u64> {
 		let plugin = self.plugin_pane(host, kind, args)?;
-		let was_current = host == self.current_host();
+		// Inherit from the current block, not the placement target.
+		let cwd = cwd.or_else(|| {
+			if host != self.current_host() {
+				return None;
+			}
+			Self::inherited_dir(self.focused()?).map(ToOwned::to_owned)
+		});
 		// Restore the destination host's session before resolving placement.
 		self.switch_host(host);
 		let focus = self.focus_id();
 		let how = if plugin.fullscreen { Where::Tab } else { how };
+		// Placement selects the session for Start folder fallback.
 		let target = match how {
 			Where::Split(target, _) if hosts::host_of(target) == host => {
 				if self.on_plane(target) {
@@ -203,8 +210,6 @@ impl Session {
 		let space = target
 			.and_then(|target| self.tab_of(target))
 			.map_or(self.space, |at| self.tabs[at].space);
-		let inherit = target.or_else(|| was_current.then_some(focus).flatten());
-		let cwd = cwd.or_else(|| Self::inherited_dir(self.pane(inherit?)?).map(ToOwned::to_owned));
 		// A plugin block runs no program to confine.
 		let id = self.add_pane_on(space, cwd, None, Some(plugin), None);
 		match how {
