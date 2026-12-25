@@ -1749,7 +1749,8 @@ impl Session {
 			&& let Some(daemon) = daemon
 			&& daemon.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL
 		{
-			pane.error = Some(stencil_i18n::tr!("core.menus.session_start_folder_unsupported"));
+			pane.error =
+				Some(stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned());
 			return;
 		}
 		// The daemon (local or remote) already validates the directory and

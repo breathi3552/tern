@@ -22,9 +22,13 @@ pub fn command(cli: &str) -> Result<Command, ExitCode> {
 		);
 		return Err(ExitCode::from(127));
 	};
-	let mut command = Command::new(program);
+	let command = Command::new(program);
 	#[cfg(unix)]
-	std::os::unix::process::CommandExt::arg0(&mut command, cli);
+	let command = {
+		let mut command = command;
+		std::os::unix::process::CommandExt::arg0(&mut command, cli);
+		command
+	};
 	Ok(command)
 }
 

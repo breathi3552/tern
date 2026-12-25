@@ -152,31 +152,33 @@ const ACTIVE_SESSION_HEAD: &str = ".tn-vt .g-sp-cur .nav-head";
 const INACTIVE_SESSION_HEAD: &str = ".tn-vt .g-sp .nav-head";
 const SET_SESSION_FOLDER: &str = "Set session start folder…";
 
-fn choose_sidebar_action(session: &mut Session<Tern>, head: &str, label: &str) {
+fn choose_sidebar_action(session: &mut Session<Tern>, head: &str, action: &str) {
 	run(session, &format!("click {head:?} right"));
 	run(session, "ready");
 	let ui = &session.app().ui;
 	let items = ui
 		.query_all("[role=menu]:not(.closing) > [role=menuitem]")
 		.unwrap();
-	// Menu rows can have keycaps after the visible action label.
-	let at = items
-		.iter()
-		.position(|&item| ui.text_content(item).starts_with(label))
-		.unwrap_or_else(|| panic!("missing sidebar action {label}"));
-	if label == SET_SESSION_FOLDER {
-		assert!(
-			at > 0
-				&& ui
-					.text_content(items[at - 1])
-					.starts_with("Rename session…")
-		);
+	let row_for = |id| {
+		let markers = ui
+			.query_all(&format!("[role=menu]:not(.closing) [data-command='{id}']"))
+			.unwrap();
+		let [marker] = markers.as_slice() else {
+			panic!("expected one sidebar action {id}")
+		};
+		ui.ancestors(*marker)
+			.find_map(|row| items.iter().position(|&item| item == row))
+			.expect("command menu row")
+	};
+	let at = row_for(action);
+	if action == "set_session_start_folder" {
+		assert_eq!(row_for("rename_session") + 1, at);
 	}
 	click_node(session, items[at]);
 }
 
 fn open_sidebar_folder(session: &mut Session<Tern>, head: &str, name: &str, value: &str) {
-	choose_sidebar_action(session, head, SET_SESSION_FOLDER);
+	choose_sidebar_action(session, head, "set_session_start_folder");
 	expect_folder_editor(session, name, value);
 }
 
@@ -258,7 +260,7 @@ fn inactive_sidebar_session_edits_and_launches_use_the_row_target() {
 		expect_focused_dir(&mut session, expected);
 		run(&mut session, "session switch primary");
 
-		choose_sidebar_action(&mut session, INACTIVE_SESSION_HEAD, "New tab");
+		choose_sidebar_action(&mut session, INACTIVE_SESSION_HEAD, "new_tab");
 		assert_eq!(session.app().session.space, website, "the menu opens a tab in its row");
 		expect_focused_dir(&mut session, expected);
 		run(&mut session, "session switch primary");
@@ -811,6 +813,27 @@ fn phone_remote_session_folder_edits_and_launches_on_the_target_host() {
 	open_phone_folder(&mut session, SET_SESSION_FOLDER);
 	expect_phone_folder(&mut session, "");
 	expect_foreground(&mut session);
+
+	// The loopback daemon interprets the expression using its native separators.
+	// In particular, Unix looks up the literal name beginning with `~\`.
+	let home = tern::session::home_dir();
+	let dir = tempfile::Builder::new()
+		.prefix(if cfg!(windows) {
+			"tern-start-folder-"
+		} else {
+			r"~\tern-start-folder-"
+		})
+		.tempdir_in(&home)
+		.expect("an isolated directory in the daemon's home");
+	let name = dir.path().file_name().unwrap().to_str().unwrap();
+	let expression = if cfg!(windows) {
+		format!(r"~\{name}")
+	} else {
+		name.to_owned()
+	};
+	type_phone_folder(&mut session, "", &expression);
+	done(&mut session, "Done");
+	launch(&mut session, dir.path());
 }
 
 #[test]
@@ -819,7 +842,10 @@ fn phone_new_tab_ignores_a_session_deleted_after_clicking() {
 	let mut session = boot(root.path(), true);
 	let original = session.app().session.space;
 	for drawer in [true, false] {
-		let target = session.app().session.new_space(Some(String::from("Website")));
+		let target = session
+			.app()
+			.session
+			.new_space(Some(String::from("Website")));
 		session.app().render();
 		let button = if drawer {
 			tap_phone(&mut session, ".ph-menu", None);

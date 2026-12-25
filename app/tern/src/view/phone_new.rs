@@ -86,11 +86,15 @@ fn show(app: &mut Tern, in_tab: bool) {
 fn scope_bar(app: &mut Tern) {
 	let page = app.phone_ui.bar.new.page;
 	let in_tab = app.phone_ui.bar.new.in_tab;
-	// Show the focused directory by default without making it an explicit choice.
-	let dir = app.phone_ui.bar.new.dir.as_deref().map_or_else(
-		|| display_path(&app.session.start_dir()),
-		display_path,
-	);
+	// Show the focused directory by default without making it an explicit
+	// choice.
+	let dir = app
+		.phone_ui
+		.bar
+		.new
+		.dir
+		.as_deref()
+		.map_or_else(|| display_path(&app.session.start_dir()), display_path);
 	let ui = &mut app.ui;
 	let (new_tab, here) = (tr!("phone.new.new_tab"), tr!("phone.new.in_tab"));
 	let (now, next, place_icon) = if in_tab {

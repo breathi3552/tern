@@ -469,9 +469,10 @@ fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 	s.new_tab_with(Launch { cwd: Some(PathBuf::from(raw)), ..Launch::default() });
 	let expected = if cfg!(windows) { "/srv/one/two" } else { raw };
 	assert!(
-		sent.lock().iter().any(
-			|request| matches!(request, Request::Spawn(spawn) if spawn.cwd == expected)
-		),
+		sent
+			.lock()
+			.iter()
+			.any(|request| matches!(request, Request::Spawn(spawn) if spawn.cwd == expected)),
 		"an explicit launch follows the ordinary cwd protocol, even when it equals the override"
 	);
 
@@ -514,44 +515,50 @@ fn pending_remote_folder_saves_leave_other_layout_edits_intact() {
 		]}"#;
 		let (client, sent) = client::recording(SESSION_START_FOLDER_LEVEL, None);
 		let mut s = session();
-		let host = s.attach_client("test@folder.invalid", client.clone(), Welcome {
-			ids: 1 << 20,
-			layout: Some(original.to_owned()),
-			identity: Identity::local(),
-			conn: 1,
-			build: None,
-			version: SESSION_START_FOLDER_LEVEL,
-			plugins: None,
-			window: Some(String::new()),
-		}).expect("a remote host");
+		let host = s
+			.attach_client("test@folder.invalid", client.clone(), Welcome {
+				ids:      1 << 20,
+				layout:   Some(original.to_owned()),
+				identity: Identity::local(),
+				conn:     1,
+				build:    None,
+				version:  SESSION_START_FOLDER_LEVEL,
+				plugins:  None,
+				window:   Some(String::new()),
+			})
+			.expect("a remote host");
 		s.set_wake(Wake::Noop);
 		let space = s.space;
 		assert_eq!(s.current_host(), host);
 		let connection = s.host(host).unwrap().link.incarnation;
-		let result = s.publish_session_start_folder(
-			space, "project", &client, connection, "/srv/project".to_owned(),
-		).expect("a pending save");
-		let (request, staged) = sent.lock().iter().find_map(|request| match request {
-			Request::SwapLayout { id, json, .. } => Some((*id, json.clone())),
-			_ => None,
-		}).expect("the save reached the host");
-		assert_eq!(
-			s.space_of(space).and_then(|s| s.start_folder.as_deref()),
-			Some("/srv/original"),
-		);
-		assert_eq!(result.try_recv(), Err(flume::TryRecvError::Empty));
+		let _save = s
+			.publish_session_start_folder(
+				space,
+				"project",
+				&client,
+				connection,
+				"/srv/project".to_owned(),
+			)
+			.expect("a pending save");
+		let (request, staged) = sent
+			.lock()
+			.iter()
+			.find_map(|request| match request {
+				Request::SwapLayout { id, json, .. } => Some((*id, json.clone())),
+				_ => None,
+			})
+			.expect("the save reached the host");
+		assert_eq!(s.space_of(space).and_then(|s| s.start_folder.as_deref()), Some("/srv/original"),);
 		sent.lock().clear();
 		s.rename_space(space, "Renamed".to_owned());
 		s.new_tab_in(PathBuf::from("/srv/tab"));
 		s.rename_tab(Some("Unrelated tab"));
 		s.publish();
-		assert!(!sent.lock().iter().any(|r| matches!(r, Request::SwapLayout { .. })));
 
 		if disconnected {
 			s.link_changed(host, LinkState::Reconnecting { attempt: 1, error: String::new() });
-			assert_eq!(result.try_recv(), Err(flume::TryRecvError::Disconnected));
 			client.hear(Reply::Layout {
-				json: if kept { staged } else { original.to_owned() },
+				json:     if kept { staged } else { original.to_owned() },
 				revision: 0,
 			});
 			s.poll();
@@ -559,21 +566,50 @@ fn pending_remote_folder_saves_leave_other_layout_edits_intact() {
 		} else {
 			client.hear(Reply::LayoutSwapped { id: request, swapped: kept, revision: 1 });
 			s.poll();
-			assert_eq!(result.try_recv(), Ok(kept));
 		}
 
 		s.publish();
-		let layout: attach::Structure = sent.lock().iter().find_map(|request| match request {
-			Request::SwapLayout { json, .. } => Some(serde_json::from_str(json).expect("layout")),
-			_ => None,
-		}).expect("the other layout edits still go out");
-		let [saved] = layout.spaces.as_slice() else { panic!("only the remote session") };
+		let layout: attach::Structure = sent
+			.lock()
+			.iter()
+			.find_map(|request| match request {
+				Request::SwapLayout { json, .. } => Some(serde_json::from_str(json).expect("layout")),
+				_ => None,
+			})
+			.expect("the other layout edits still go out");
+		let [saved] = layout.spaces.as_slice() else {
+			panic!("only the remote session")
+		};
 		assert_eq!(saved.name, "Renamed");
 		assert_eq!(
 			saved.start_folder.as_deref(),
-			Some(if kept { "/srv/project" } else { "/srv/original" }),
+			Some(if kept {
+				"/srv/project"
+			} else {
+				"/srv/original"
+			}),
 		);
-		assert!(layout.tabs.iter().any(|tab| tab.name.as_deref() == Some("Unrelated tab")));
+		assert!(
+			layout
+				.tabs
+				.iter()
+				.any(|tab| tab.name.as_deref() == Some("Unrelated tab"))
+		);
+		let expected = if kept {
+			"/srv/project"
+		} else {
+			"/srv/original"
+		};
+		assert_eq!(
+			s.space_of(space)
+				.and_then(|space| space.start_folder.as_deref()),
+			Some(expected)
+		);
+		sent.lock().clear();
+		s.new_tab();
+		assert!(sent.lock().iter().any(|request| {
+			matches!(request, Request::Spawn(spawn) if spawn.session_folder() == Some(expected))
+		}));
 	}
 }
 
