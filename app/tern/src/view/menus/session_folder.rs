@@ -48,11 +48,12 @@ impl Target {
 		self.opened_host != app.session.current_host()
 	}
 
+	pub(in crate::view) fn client(&self) -> Option<&Client> {
+		self.remote.as_ref().map(|(client, _)| client)
+	}
+
 	pub(in crate::view) fn source(&self) -> Source {
-		match &self.remote {
-			Some((client, _)) => Source::Remote(client.clone()),
-			None => Source::Local,
-		}
+		self.client().cloned().map_or(Source::Local, Source::Remote)
 	}
 
 	fn connected(app: &Tern, id: u64) -> Result<(&Client, u64), Error> {

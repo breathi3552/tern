@@ -1246,15 +1246,8 @@ fn picker(
 	} else {
 		"~/path/to/file"
 	};
-	let opts = pathpick::Opts {
-		value,
-		placeholder,
-		caption: None,
-		kind,
-		inline: true,
-		source,
-		on_change: Rc::new(picked),
-	};
+	let opts =
+		pathpick::Opts { value, placeholder, kind, inline: true, source, on_change: Rc::new(picked) };
 	let picker = pathpick::mount(app, field, &opts);
 	app.git.dialog.fields.push((f, picker.input));
 	app.git.dialog.pickers.push(picker);

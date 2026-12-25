@@ -608,7 +608,6 @@ fn path(
 		let opts = pathpick::Opts {
 			value:       &v,
 			placeholder: &placeholder,
-			caption:     None,
 			kind:        pathpick::Kind::File,
 			inline:      false,
 			// This machine's programs and keys.

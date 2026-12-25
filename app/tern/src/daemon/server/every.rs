@@ -324,16 +324,16 @@ impl Daemon {
 			let folders: HashMap<_, _> = parts
 				.iter()
 				.flat_map(|(_, layout)| &layout.spaces)
-				.filter(|space| !space.key.is_empty())
 				.filter_map(|space| {
-					Some(((space.id, space.key.as_str()), space.start_folder.as_deref()?))
+					let folder = space.start_folder.as_deref()?;
+					(!space.key.is_empty()).then_some(((space.id, space.key.as_str()), folder))
 				})
 				.collect();
 			for space in &mut mine.spaces {
-				if let Some(&folder) = folders.get(&(space.id, space.key.as_str())) {
-					if space.start_folder.as_deref() != Some(folder) {
-						space.start_folder = Some(folder.to_owned());
-					}
+				if let Some(&folder) = folders.get(&(space.id, space.key.as_str()))
+					&& space.start_folder.as_deref() != Some(folder)
+				{
+					space.start_folder = Some(folder.to_owned());
 				}
 			}
 		}

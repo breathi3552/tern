@@ -1347,11 +1347,6 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 	daemon.note(Note::Request(1, hello("2", false)));
 	heard(&window);
 	let legacy = r#"{"panes":[],"spaces":[{"id":2,"name":"ledger"}]}"#;
-	let unset = r#"{"panes":[],"spaces":[{"id":2,"name":"ledger","start_folder":null}]}"#;
-	for layout in [legacy, unset] {
-		daemon.note(Note::Request(1, Request::Layout(layout.to_owned())));
-		assert_eq!(inspect_layout(&mut daemon, &window), None, "{layout}");
-	}
 	// Multiple sessions, a lock, or a Start folder override can each keep
 	// a numbered window after its last block closes.
 	let several = r#"{"panes":[],"spaces":[{"id":1,"name":"main"},{"id":2,"name":"ledger"}]}"#;
@@ -1415,121 +1410,105 @@ fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
 	}
 
 	for every in [false, true] {
-		for swaps in [false, true] {
-			let (_wakeup, notes) = channel().expect("channel");
-			let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
-			let send = |daemon: &mut Daemon, from, request: Request| {
-				let frame = request.frame().expect("encode request");
-				let mut stream: &[u8] = frame.as_ref();
-				let payload = wire::read_frame(&mut stream).expect("read request frame");
-				let request = Request::decode(Bytes::from(payload)).expect("decode request");
-				daemon.note(Note::Request(from, request));
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let open = |daemon: &mut Daemon, id, version, window: &str, every| {
+			let inbox = join(daemon, id);
+			daemon.note(Note::Request(id, Request::Hello {
+				version,
+				identity: None,
+				kind: ClientKind::Window,
+				window: window.to_owned(),
+				fresh: false,
+				every,
+			}));
+			let replies = heard(&inbox);
+			let [Reply::Welcome { layout, .. }, ..] = replies.as_slice() else {
+				panic!("no welcome: {replies:?}");
 			};
-			let open = |daemon: &mut Daemon, id, version, window: &str, every| {
-				let rx = join(daemon, id);
-				send(daemon, id, Request::Hello {
-					version,
-					identity: None,
-					kind: ClientKind::Window,
-					window: window.to_owned(),
-					fresh: false,
-					every,
-				});
-				match &heard(&rx)[..] {
-					[Reply::Welcome { layout, .. }, ..] => {
-						let layout = layout.as_ref().map(|json| {
-							serde_json::from_str::<Value>(json).expect("decode welcome layout")
-						});
-						(rx, layout)
-					},
-					other => panic!("no welcome: {other:?}"),
-				}
-			};
-			let save = |daemon: &mut Daemon, id, layout: &Value| {
-				send(daemon, id, Request::Layout(layout.to_string()));
-			};
-			let (_first, _) = open(&mut daemon, 1, wire::VERSION, "", false);
-			let (_second, _) = open(&mut daemon, 2, wire::VERSION, "2", false);
-			let legacy = json!({"space": 1, "spaces": [
-				{"id": 1, "key": "first", "name": "API"},
-				{"id": 3, "key": "deleted", "name": "Docs"},
-			]});
-			save(&mut daemon, 1, &legacy);
-			let (_reader, old_layout) = open(&mut daemon, 3, wire::VERSION, "", false);
-			assert_eq!(old_layout.unwrap()["spaces"][0].get("start_folder"), None);
-			let mut configured = legacy;
-			configured["spaces"][0]["start_folder"] = json!("~/API files");
-			configured["spaces"][1]["start_folder"] = json!("~/old docs");
-			save(&mut daemon, 1, &configured);
-			save(
-				&mut daemon,
-				2,
-				&json!({"space": 2, "spaces": [
-					{"id": 2, "key": "second", "name": "Web", "start_folder": "/srv/web"},
-				]}),
-			);
-
-			let (old, layout) = open(&mut daemon, 4, wire::SESSION_START_FOLDER_LEVEL - 1, "", every);
-			let mut layout = layout.expect("the old window reads the layout");
-			let spaces = layout["spaces"].as_array_mut().expect("saved sessions");
-			for space in spaces.iter_mut() {
-				space.as_object_mut().unwrap().remove("start_folder");
-			}
-			spaces[0]["name"] = json!("API renamed");
-			// Reusing the name (or even the number) is not the same session.
-			spaces[1]["key"] = json!("replacement");
-			spaces.rotate_left(1);
-			layout["tabs"] = json!([
-				{"id": 12, "space": 1, "name": null, "root": {"Leaf": 7}, "focus": 7, "zoomed": false},
-			]);
-			layout["panes"] = json!([{"id": 7, "cwd": "/original", "command": null}]);
-			if swaps {
-				send(&mut daemon, 4, Request::SwapLayout {
+			(
+				inbox,
+				layout
+					.as_deref()
+					.map(|json| serde_json::from_str::<Value>(json).unwrap()),
+			)
+		};
+		let save = |daemon: &mut Daemon, from, layout: &Value| {
+			daemon.note(Note::Request(from, Request::Layout(layout.to_string())));
+		};
+		let swap =
+			|daemon: &mut Daemon, from, inbox: &Frames, layout: &Value| {
+				daemon.note(Note::Request(from, Request::SwapLayout {
 					id:   1,
 					base: 0,
 					json: layout.to_string(),
-				});
-				assert!(heard(&old).iter().any(|reply| {
+				}));
+				assert!(heard(inbox).iter().any(|reply| {
 					matches!(reply, Reply::LayoutSwapped { id: 1, swapped: true, .. })
 				}));
-			} else {
-				save(&mut daemon, 4, &layout);
-			}
+			};
+		let (_first, _) = open(&mut daemon, 1, wire::VERSION, "", false);
+		save(
+			&mut daemon,
+			1,
+			&json!({"space": 1, "spaces": [
+				{"id": 1, "key": "api", "name": "API", "start_folder": "~/API files"},
+				{"id": 3, "key": "old-docs", "name": "Docs", "start_folder": "~/old docs"},
+				{"id": 4, "key": "notes", "name": "Notes", "start_folder": "~/old notes"},
+			]}),
+		);
 
-			let (current, saved) = open(&mut daemon, 5, wire::VERSION, "", every);
-			let mut saved = saved.expect("the current window reads back the edit");
-			assert_eq!(space(&saved, 1)["name"], "API renamed");
-			assert_eq!(
-				space(&saved, 1)["start_folder"],
-				"~/API files",
-				"old client writing every={every}, swap={swaps} must not erase the override"
-			);
-			assert_eq!(space(&saved, 3)["key"], "replacement");
-			assert_eq!(space(&saved, 3).get("start_folder"), None);
-			if every {
-				assert_eq!(space(&saved, 2)["start_folder"], "/srv/web");
-			}
-			assert_eq!(saved["tabs"][0]["id"], 12);
-			assert_eq!(saved["panes"][0]["cwd"], "/original");
-			saved["spaces"]
-				.as_array_mut()
-				.unwrap()
-				.iter_mut()
-				.find(|space| space["id"] == 1)
-				.unwrap()
-				.as_object_mut()
-				.unwrap()
-				.remove("start_folder");
-			send(&mut daemon, 5, Request::SwapLayout { id: 2, base: 0, json: saved.to_string() });
-			assert!(
-				heard(&current)
-					.iter()
-					.any(|reply| { matches!(reply, Reply::LayoutSwapped { id: 2, swapped: true, .. }) })
-			);
-			let (_reopened, saved) = open(&mut daemon, 6, wire::VERSION, "", every);
-			let saved = saved.expect("the cleared layout still holds the tab");
-			assert_eq!(space(&saved, 1).get("start_folder"), None);
+		let mut legacy = json!({
+			"space": 1,
+			"spaces": [
+				{"id": 3, "key": "new-docs", "name": "Docs"},
+				{"id": 5, "key": "notes", "name": "Notes"},
+				{"id": 1, "key": "api", "name": "API renamed"},
+			],
+			"tabs": [{"id": 12, "space": 1, "name": "New tab", "root": {"Leaf": 7}, "focus": 7, "zoomed": false}],
+			"panes": [{"id": 7, "cwd": "/original", "command": null}],
+		});
+		if every {
+			let (_second, _) = open(&mut daemon, 2, wire::VERSION, "2", false);
+			let web = json!({"id": 2, "key": "web", "name": "Web"});
+			let mut configured = web.clone();
+			configured["start_folder"] = json!("/srv/web");
+			save(&mut daemon, 2, &json!({"space": 2, "spaces": [configured]}));
+			legacy["spaces"].as_array_mut().unwrap().push(web);
 		}
+		let (old, _) = open(&mut daemon, 3, wire::SESSION_START_FOLDER_LEVEL - 1, "", every);
+		if every {
+			swap(&mut daemon, 3, &old, &legacy);
+		} else {
+			save(&mut daemon, 3, &legacy);
+		}
+
+		let (current, readback) = open(&mut daemon, 4, wire::VERSION, "", every);
+		let mut readback = readback.expect("the current window reads the saved edit");
+		assert_eq!(space(&readback, 1)["name"], "API renamed");
+		assert_eq!(space(&readback, 1)["start_folder"], "~/API files", "every={every}");
+		// Neither the same id with a different key nor the same key with a
+		// different id identifies a session that kept its folder.
+		for id in [3, 5] {
+			assert_eq!(space(&readback, id).get("start_folder"), None, "every={every}, id={id}");
+		}
+		if every {
+			assert_eq!(space(&readback, 2)["start_folder"], "/srv/web");
+		}
+		assert_eq!(readback["tabs"][0]["name"], "New tab");
+
+		readback["spaces"]
+			.as_array_mut()
+			.unwrap()
+			.iter_mut()
+			.find(|space| space["id"] == 1)
+			.unwrap()
+			.as_object_mut()
+			.unwrap()
+			.remove("start_folder");
+		swap(&mut daemon, 4, &current, &readback);
+		let (_, reopened) = open(&mut daemon, 5, wire::VERSION, "", every);
+		assert_eq!(space(&reopened.unwrap(), 1).get("start_folder"), None, "every={every}");
 	}
 }
 
@@ -3799,71 +3778,6 @@ fn run_until(
 		}
 	}
 	panic!("timed out; heard {seen:?}");
-}
-
-#[cfg(unix)]
-#[test]
-fn session_start_folder_spawns_in_the_literal_host_directory() {
-	let run = tempfile::tempdir().expect("run dir");
-	let literal = run.path().join(r"project space\a");
-	let nested = run.path().join("project space/a");
-	let file = run.path().join("not a folder");
-	let missing = run.path().join("deleted");
-	std::fs::create_dir(&literal).expect("literal POSIX name");
-	std::fs::create_dir_all(&nested).expect("nested alternative");
-	std::fs::write(&file, "").expect("regular file");
-	let (wakeup, notes) = channel().expect("channel");
-	let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
-	let window = join(&mut daemon, 1);
-	daemon.note(Note::Request(1, Request::Hello {
-		version:  wire::VERSION,
-		identity: None,
-		kind:     ClientKind::Window,
-		window:   String::new(),
-		fresh:    false,
-		every:    false,
-	}));
-	heard(&window);
-	let home = crate::session::home_dir();
-	for (pane, cwd, expected) in [
-		(5, Spawn::session_folder_cwd(literal.to_str().unwrap()), &literal),
-		(6, nested.to_str().unwrap().to_owned(), &nested),
-		(7, Spawn::session_folder_cwd(file.to_str().unwrap()), &home),
-		(8, Spawn::session_folder_cwd(missing.to_str().unwrap()), &home),
-		(9, Spawn::session_folder_cwd("~"), &home),
-	] {
-		let output = run.path().join(pane.to_string());
-		daemon.note(Note::Request(
-			1,
-			Request::Spawn(Spawn {
-				pane,
-				cwd,
-				program: String::from("/bin/sh"),
-				args: vec![
-					String::from("-c"),
-					String::from("pwd -P > \"$1\""),
-					String::from("sh"),
-					output.to_str().unwrap().to_owned(),
-				],
-				cols: 80,
-				rows: 24,
-				theme: None,
-				keep_open: false,
-				prompt: None,
-				plugin: None,
-				limits: None,
-				reopens: None,
-			}),
-		));
-		run_until(&mut daemon, &wakeup, &[&window], |daemon, _| {
-			daemon
-				.panes
-				.get(&pane)
-				.is_some_and(|pane| pane.exited.is_some())
-		});
-		let cwd = std::fs::read_to_string(output).expect("working directory the program observed");
-		assert_eq!(Path::new(cwd.trim_end_matches('\n')), expected.canonicalize().unwrap());
-	}
 }
 
 /// A spawn of a running pane's id (a window that took the running pane

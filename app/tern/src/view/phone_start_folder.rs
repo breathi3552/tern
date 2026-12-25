@@ -11,13 +11,12 @@ use super::{
 	phone_sheet::{self, Dismiss, Parts, Spec},
 	services::{Capability, after_views},
 };
-use crate::browse::{Entry, RemoteChildren, Source, matching_children};
+use crate::browse::{Entry, RemoteChildren, matching_children};
 
 const FOLDERS: usize = 8;
 
 struct Editor {
 	target:      Target,
-	source:      Source,
 	folders:     Option<RemoteFolders>,
 	pending:     Option<Save>,
 	input:       NodeId,
@@ -118,17 +117,8 @@ fn mount(
 	if opener.is_some() {
 		ui.add_class(parts.root, "ph-session-folder-editing");
 	}
-	let source = target.source();
-	let remote = matches!(&source, Source::Remote(_));
-	ui.set_state(editor, Editor {
-		target,
-		source,
-		folders: None,
-		pending: None,
-		input,
-		suggestions,
-		done,
-	});
+	let remote = target.client().is_some();
+	ui.set_state(editor, Editor { target, folders: None, pending: None, input, suggestions, done });
 	ui.on_action::<Pick>(editor, move |doc, Pick(value)| {
 		set_draft(doc, input, value);
 		defer(doc, move |app| draft_changed(app, editor));
@@ -196,9 +186,9 @@ fn refresh_suggestions(app: &mut Tern, node: NodeId) {
 		return;
 	};
 	let value = app.ui.input_value(editor.input);
-	let paths = match &editor.source {
-		Source::Local => super::prefs::suggest_folder(value),
-		Source::Remote(client) => {
+	let paths = match editor.target.client() {
+		None => super::prefs::suggest_folder(value),
+		Some(client) => {
 			let (dir, leaf) = remote_prefix(value);
 			if let Some(folders) = &editor.folders
 				&& folders.matches(dir, leaf)
@@ -275,10 +265,7 @@ fn check_target(app: &mut Tern, node: NodeId) -> bool {
 		return false;
 	};
 	let switched = editor.target.host_switched(app);
-	let result = match editor.source {
-		Source::Local => Ok(()),
-		Source::Remote(_) => editor.target.check(app),
-	};
+	let result = editor.target.check(app);
 	if switched {
 		let saving = editor.pending.is_some();
 		phone_sheet::close(app);
@@ -379,25 +366,17 @@ fn poll_suggestions(doc: &mut Document, editor: &mut Editor) {
 	let Some(folders) = &mut editor.folders else {
 		return;
 	};
-	let Some(listing) = &mut folders.listing else {
-		return;
-	};
-	if !listing.drain() {
+	if !folders.listing.as_mut().is_some_and(RemoteChildren::drain) {
 		return;
 	}
 	let listing = folders.listing.take().expect("finished listing");
 	let failed = listing.listing.error().is_some();
 	folders.entries = listing.entries;
 	let (dir, leaf) = remote_prefix(doc.input_value(editor.input));
-	if folders.matches(dir, leaf) {
-		let paths = if failed {
-			Vec::new()
-		} else {
-			folders.suggestions(leaf)
-		};
-		show_suggestions(doc, editor.suggestions, &paths, failed.then_some(Notice::ListingFailed));
-	}
 	if failed {
 		editor.folders = None;
+		show_suggestions(doc, editor.suggestions, &[], Some(Notice::ListingFailed));
+	} else if folders.matches(dir, leaf) {
+		show_suggestions(doc, editor.suggestions, &folders.suggestions(leaf), None);
 	}
 }

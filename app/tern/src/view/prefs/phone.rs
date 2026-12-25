@@ -248,24 +248,23 @@ pub(super) fn feel(doc: &mut Document, feel: Feel) {
 	});
 }
 
-/// Text editor suggestions keyed by the setting's translated label.
+/// What the text setting labeled `label` might hold, given `value`: Shell
+/// offers the machine's login shells, Start folder the folders in the one
+/// typed so far.
 pub(super) fn suggest(label: &str, value: &str, local: bool) -> Vec<String> {
-	if label == stencil_i18n::tr!("prefs.pages.shell") {
-		return suggest_shell(value);
+	match label {
+		label if label == stencil_i18n::tr!("prefs.pages.shell") => {
+			#[cfg(native)]
+			let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+			#[cfg(wasm)]
+			let listed = String::new();
+			shells(&listed, value)
+		},
+		label if local && label == stencil_i18n::tr!("prefs.pages.global_start_folder") => {
+			suggest_folder(value)
+		},
+		_ => Vec::new(),
 	}
-	if local && label == stencil_i18n::tr!("prefs.pages.global_start_folder") {
-		return suggest_folder(value);
-	}
-	Vec::new()
-}
-
-/// The local login shells matching `value`.
-fn suggest_shell(value: &str) -> Vec<String> {
-	#[cfg(native)]
-	let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
-	#[cfg(wasm)]
-	let listed = String::new();
-	shells(&listed, value)
 }
 
 /// The local subfolders matching `value`.

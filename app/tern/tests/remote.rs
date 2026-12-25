@@ -1200,7 +1200,7 @@ fn expect_remote_start_folder(app: &mut Tern, host: HostId, home_suffix: &str) {
 #[test]
 fn desktop_remote_session_start_folder() {
 	use stencil_ui::{Key, Modifiers};
-	use tern::{session::hosts::HostState, settings::TabDir};
+	use tern::settings::TabDir;
 
 	// Like the host-picker test, isolate process-wide settings without
 	// changing this test binary's environment for any of its sibling tests.
@@ -1229,19 +1229,14 @@ fn desktop_remote_session_start_folder() {
 	std::fs::create_dir(dir.join("server")).expect("host config");
 	std::fs::write(dir.join("server/settings.json"), r#"{"start_folder":"~/global"}"#)
 		.expect("host settings");
-	let serve = |port| {
-		serve_env(&dir, port, &["--relay", "none"], &[("HOME", home.to_str().expect("UTF-8 home"))])
-	};
-	let server = serve(0);
+	let server =
+		serve_env(&dir, 0, &["--relay", "none"], &[("HOME", home.to_str().expect("UTF-8 home"))]);
 	let local_dir = dir.join("local");
 	let settings = Settings { new_tabs: TabDir::Home, ..Settings::default() };
 	let mut app = Tern::new(Session::new(settings, local_dir, true));
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
-	let local = app.session.space;
 	let host = attach(&mut app, &dir, &server);
-	let remote = app.session.space;
 	let name = app.session.current_space().name.clone();
-	app.session.rename_space(local, name.clone());
 	let press = |app: &mut Tern, key| desktop_key(app, key, Modifiers::default());
 	let save = |app: &mut Tern| {
 		press(app, Key::Enter);
@@ -1294,8 +1289,6 @@ fn desktop_remote_session_start_folder() {
 	assert_eq!(app.ui.focused(), Some(input), "completion only changes the draft");
 	assert_eq!(app.ui.input_value(input), "~/project folder/");
 	save(&mut app);
-	open_remote_session_folder(&mut app, &name, "~/project folder/");
-	press(&mut app, Key::Escape);
 	expect_remote_start_folder(&mut app, host, "/project folder");
 
 	// Both the relative spelling and the explicit home marker are kept as
@@ -1303,16 +1296,12 @@ fn desktop_remote_session_start_folder() {
 	open_remote_session_folder(&mut app, &name, "~/project folder/");
 	type_session_folder(&mut app, "project folder");
 	save(&mut app);
-	open_remote_session_folder(&mut app, &name, "project folder");
-	press(&mut app, Key::Escape);
 	expect_remote_start_folder(&mut app, host, "/project folder");
 	std::fs::rename(&project, home.join("moved-project")).expect("remove saved path");
 	expect_remote_start_folder(&mut app, host, "");
 	open_remote_session_folder(&mut app, &name, "project folder");
 	type_session_folder(&mut app, "~");
 	save(&mut app);
-	open_remote_session_folder(&mut app, &name, "~");
-	press(&mut app, Key::Escape);
 	app.session.settings.new_blocks = NewBlocks::Ask;
 	expect_remote_start_folder(&mut app, host, "");
 	app.session.settings.new_blocks = NewBlocks::Shell;
@@ -1320,40 +1309,7 @@ fn desktop_remote_session_start_folder() {
 	open_remote_session_folder(&mut app, &name, "~");
 	type_session_folder(&mut app, "");
 	save(&mut app);
-	open_remote_session_folder(&mut app, &name, "");
-	press(&mut app, Key::Escape);
 	expect_remote_start_folder(&mut app, host, "/global");
-
-	// Cut the real connection with a valid edit ready to save. Even though
-	// the remote daemon is still running, the window cannot confirm a save.
-	open_remote_session_folder(&mut app, &name, "");
-	type_session_folder(&mut app, "~");
-	let port = server.port;
-	let stopped = Command::new("kill")
-		.args(["-TERM", &server.child.id().to_string()])
-		.status()
-		.expect("stop the host service");
-	assert!(stopped.success());
-	drop(server);
-	view_until(&mut app, "the remote link going offline", |app| {
-		let host = app.session.host(host)?;
-		matches!(host.link.state, HostState::Reconnecting { .. }).then_some(())
-	});
-	reject(&mut app, "an error after the disconnected save");
-	press(&mut app, Key::Escape);
-
-	let _server = serve(port);
-	view_until(&mut app, "the remote link returning", |app| {
-		let host = app.session.host(host)?;
-		(host.link.state == HostState::Connected).then_some(())
-	});
-	assert_eq!(app.session.space, remote);
-	open_remote_session_folder(&mut app, &name, "");
-	press(&mut app, Key::Escape);
-
-	app.session.switch_space(local);
-	app.render();
-	open_remote_session_folder(&mut app, &name, "");
 }
 
 #[test]

@@ -143,22 +143,6 @@ pub struct Launch {
 	pub block:   Option<PluginBlock>,
 }
 
-/// A new terminal inherits a directory, or asks its own host where to start.
-enum NewTabDir<'a> {
-	Inherited(&'a Path),
-	StartFolder(hosts::HostId),
-}
-
-impl NewTabDir<'_> {
-	fn resolve(self, session: &Session) -> PathBuf {
-		match self {
-			Self::Inherited(path) => path.to_path_buf(),
-			Self::StartFolder(host) if hosts::on_this_machine(host) => session.local_home(),
-			Self::StartFolder(_) => hosts::remote_home(),
-		}
-	}
-}
-
 /// The path to show in a new pane, with its interpretation still intact.
 enum LaunchDir {
 	Path(PathBuf),
@@ -1510,20 +1494,22 @@ impl Session {
 	/// Where a new pane starts: the focused pane's directory, else
 	/// [`Self::local_home`] (the remote user's home on a remote host).
 	pub(crate) fn start_dir(&self) -> PathBuf {
-		self.pane_or_start_folder(self.focused())
+		match self.focused() {
+			Some(pane) => self.inherited_dir(pane),
+			None => self.tab_home(),
+		}
 	}
 
-	/// A pane's directory stays on its host. A directory reported by SSH
-	/// belongs to another machine, so it falls back to Start folder.
-	fn pane_or_start_folder(&self, pane: Option<&Pane>) -> PathBuf {
-		self.pane_dir_source(pane).resolve(self)
-	}
-
-	fn pane_dir_source<'a>(&self, pane: Option<&'a Pane>) -> NewTabDir<'a> {
-		match pane {
-			Some(pane) if pane.dir.host.is_none() => NewTabDir::Inherited(&pane.dir.path),
-			Some(pane) => NewTabDir::StartFolder(hosts::host_of(pane.id)),
-			None => NewTabDir::StartFolder(self.current_host()),
+	/// Where a block opened from pane `pane` starts: its directory, unless
+	/// another machine reported it (an ssh inside the pane), which names
+	/// nothing on the pane's host: then that host's home.
+	fn inherited_dir(&self, pane: &Pane) -> PathBuf {
+		if pane.dir.host.is_none() {
+			pane.dir.path.clone()
+		} else if hosts::on_this_machine(hosts::host_of(pane.id)) {
+			self.local_home()
+		} else {
+			hosts::remote_home()
 		}
 	}
 
@@ -1576,7 +1562,7 @@ impl Session {
 				let (path, session_folder) = cwd.into_parts();
 				let id = self.add_chooser(host, path);
 				if session_folder && let Some(pane) = self.pane_mut(id) {
-					pane.session_start_folder = true;
+					pane.session_cwd = true;
 				}
 				id
 			},
@@ -1618,10 +1604,10 @@ impl Session {
 		plugin: Option<PluginPane>,
 		into: Option<usize>,
 	) -> u64 {
-		let (cwd, session_start_folder) = cwd.into_parts();
+		let (cwd, session_cwd) = cwd.into_parts();
 		let id = self.id_on(host);
 		tracing::debug!(id, host, path = %cwd.display(), "pane created");
-		self.push_pane(Pane { plugin, session_start_folder, ..Pane::new(id, cwd, command) });
+		self.push_pane(Pane { plugin, session_cwd, ..Pane::new(id, cwd, command) });
 		if self.wakes.ready {
 			let limits = into.and_then(|at| self.tab_limits(at));
 			self.start_in(id, limits, false);
@@ -1745,7 +1731,7 @@ impl Session {
 			});
 			return;
 		}
-		if pane.session_start_folder
+		if pane.session_cwd
 			&& let Some(daemon) = daemon
 			&& daemon.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL
 		{
@@ -1773,7 +1759,7 @@ impl Session {
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
-				cwd: if std::mem::take(&mut pane.session_start_folder) {
+				cwd: if std::mem::take(&mut pane.session_cwd) {
 					crate::daemon::wire::Spawn::session_folder_cwd(&cwd.to_string_lossy())
 				} else {
 					stencil_files::proto::path_string(&cwd)
@@ -2010,9 +1996,10 @@ impl Session {
 	}
 
 	fn new_tab_start_dir(&mut self) -> Option<LaunchDir> {
-		let source = self.tab_dir_source();
-		let cwd = if let NewTabDir::StartFolder(host) = source
-			&& hosts::host_of(self.space) == host
+		let host = self.current_host();
+		let cwd = if let Some(dir) = self.inherited_tab_dir() {
+			dir.to_owned()
+		} else if hosts::host_of(self.space) == host
 			&& let Some(path) = self
 				.space_of(self.space)
 				.and_then(|s| s.start_folder.as_deref())
@@ -2038,26 +2025,41 @@ impl Session {
 				return Some(LaunchDir::RemoteSessionFolder(PathBuf::from(path.trim())));
 			}
 		} else {
-			source.resolve(self)
+			self.tab_home()
 		};
 		Some(LaunchDir::Path(self.worktree_tab_dir(cwd)))
 	}
 
-	/// Where a tab starts before resolving any Start folder.
-	fn tab_dir_source(&self) -> NewTabDir<'_> {
-		if self.settings.new_tabs == TabDir::Home {
-			return NewTabDir::StartFolder(self.current_host());
+	/// A current or last directory takes precedence over both start folders.
+	fn inherited_tab_dir(&self) -> Option<&Path> {
+		if self.settings.new_tabs != TabDir::Focused {
+			return None;
 		}
 		if self.tab().is_none()
 			&& let Some(dir) = self.nav.last_dirs.get(&self.space)
 		{
-			return NewTabDir::Inherited(dir);
+			return Some(dir);
 		}
-		self.pane_dir_source(self.focused())
+		self
+			.focused()
+			.filter(|p| p.dir.host.is_none())
+			.map(|p| p.dir.path.as_path())
+	}
+
+	fn tab_home(&self) -> PathBuf {
+		if hosts::on_this_machine(self.current_host()) {
+			self.local_home()
+		} else {
+			hosts::remote_home()
+		}
 	}
 
 	fn tab_dir(&self) -> PathBuf {
-		self.worktree_tab_dir(self.tab_dir_source().resolve(self))
+		self.worktree_tab_dir(
+			self
+				.inherited_tab_dir()
+				.map_or_else(|| self.tab_home(), Path::to_owned),
+		)
 	}
 
 	/// omp's session worktrees go when their session ends: start at
@@ -2103,7 +2105,7 @@ impl Session {
 		};
 		let cwd = match launch.cwd {
 			Some(cwd) => cwd,
-			None => self.pane_or_start_folder(Some(self.pane(target)?)),
+			None => self.inherited_dir(self.pane(target)?),
 		};
 		if let Some(plane) = plane.filter(|_| launch.block.is_none()) {
 			let beside = self.tabs.iter().find_map(|t| t.sheet_of(target));
@@ -2489,7 +2491,7 @@ impl Session {
 	fn implicit_launch_dir(&self) -> LaunchDir {
 		if let Some(pane) = self.focused()
 			&& self.nav.choosing == Some(pane.id)
-			&& pane.session_start_folder
+			&& pane.session_cwd
 		{
 			return LaunchDir::RemoteSessionFolder(pane.dir.path.clone());
 		}

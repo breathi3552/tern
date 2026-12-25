@@ -223,8 +223,6 @@ pub struct Opts<'a> {
 	pub value:       &'a str,
 	/// Placeholder.
 	pub placeholder: &'a str,
-	/// An optional trailing name, for a picker editing a captured target.
-	pub caption:     Option<&'a str>,
 	/// What completes.
 	pub kind:        Kind,
 	/// Keep the list open under the field (dialogs) instead of dropping it
@@ -238,15 +236,20 @@ pub struct Opts<'a> {
 
 /// Mounts a picker into `parent` and lists the initial completions.
 pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
-	mount_picker(app, parent, opts, false)
+	mount_picker(app, parent, opts, None)
 }
 
-/// Mounts a picker whose remote directory part is a host-native expression.
-pub(in crate::view) fn mount_expression(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
-	mount_picker(app, parent, opts, true)
+/// Edit a named target's path expression, interpreted on its own host.
+pub(in crate::view) fn mount_expression(
+	app: &mut Tern,
+	parent: NodeId,
+	target: &str,
+	opts: &Opts<'_>,
+) -> Picker {
+	mount_picker(app, parent, opts, Some(target))
 }
 
-fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, literal_remote: bool) -> Picker {
+fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, target: Option<&str>) -> Picker {
 	let doc = &mut app.ui;
 	let root = doc.create(Tag::Div);
 	doc.append(parent, root);
@@ -268,7 +271,7 @@ fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, literal_remote:
 				<span class="pp-git" title={tr!("git.pathpick.a_git_repository")}>
 					<i:branch/>{tr!("git.pathpick.git")}
 				</span>
-				if let Some(name) = opts.caption {
+				if let Some(name) = target {
 					<span class="pp-caption">{name}</span>
 				}
 			</div>
@@ -284,7 +287,7 @@ fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, literal_remote:
 		root,
 		kind: opts.kind,
 		source: opts.source.clone(),
-		literal_remote,
+		literal_remote: target.is_some(),
 		on_change: opts.on_change.clone(),
 		asked: Default::default(),
 		here: String::new(),
@@ -901,7 +904,6 @@ mod tests {
 			let field = mount(&mut app, parent, &Opts {
 				value,
 				placeholder: "",
-				caption: None,
 				kind: Kind::Dir,
 				inline: true,
 				source: Source::Local,

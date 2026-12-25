@@ -443,7 +443,6 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		let opts = pathpick::Opts {
 			value: &value,
 			placeholder: "~",
-			caption: None,
 			kind: pathpick::Kind::Dir,
 			inline: false,
 			source,
@@ -1311,7 +1310,6 @@ fn omp_folder(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 		let opts = pathpick::Opts {
 			value:       &value,
 			placeholder: &placeholder,
-			caption:     None,
 			kind:        pathpick::Kind::Dir,
 			inline:      false,
 			source:      crate::browse::Source::Local,

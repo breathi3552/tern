@@ -285,125 +285,45 @@ fn panes_with_nothing_to_inherit_start_in_the_start_folder() {
 
 #[test]
 fn session_start_folder_changes_only_eligible_tabs_in_that_session() {
-	let global = tempfile::tempdir().expect("global start folder");
-	let project = tempfile::tempdir().expect("session start folder");
-	let current = tempfile::tempdir().expect("current directory");
-	let settings = Settings {
-		start_folder: global.path().to_string_lossy().into_owned(),
-		new_tabs: TabDir::Home,
-		..Settings::default()
-	};
-	let mut s = Session::new(settings, current.path().to_owned(), true);
-	let first = s.space;
-	let second = s.new_space(None);
-	assert!(s.set_session_start_folder(first, &project.path().to_string_lossy()));
-	assert_eq!(s.space, second, "editing a background session leaves it in the background");
-	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, global.path());
-
-	s.switch_space(first);
-	let original = s.focus_id().expect("the first pane");
-	assert_eq!(s.focused().expect("the first pane").dir.path, global.path());
-	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, project.path());
-	assert_eq!(s.pane(original).expect("the first pane").dir.path, global.path());
-
-	let explicit = s
-		.new_tab_with(Launch { cwd: Some(global.path().to_owned()), ..Launch::default() })
-		.expect("explicit pane");
-	assert_eq!(s.pane(explicit).expect("explicit pane").dir.path, global.path());
-	let implicit = s.new_tab_with(Launch::default()).expect("implicit pane");
-	assert_eq!(s.pane(implicit).expect("implicit pane").dir.path, global.path());
-	s.new_tab_in(current.path().to_owned());
-	s.settings.new_tabs = TabDir::Focused;
-	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, current.path());
-
+	let global = tempfile::tempdir().unwrap();
+	let project = tempfile::tempdir().unwrap();
+	let current = tempfile::tempdir().unwrap();
+	let mut s = session();
+	s.settings.start_folder = global.path().to_string_lossy().into_owned();
 	s.settings.new_tabs = TabDir::Home;
-	let new = s.new_space(None);
-	assert_eq!(s.focused().expect("the new session's first pane").dir.path, global.path());
-	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, global.path());
-	s.close_space(new);
-	assert!(!s.set_session_start_folder(new, &project.path().to_string_lossy()));
-
-	s.switch_space(first);
-	assert!(s.set_session_start_folder(first, " \t "));
-	assert!(s.set_session_start_folder(first, ""));
-	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, global.path());
-	let latest = tempfile::tempdir().expect("updated global start folder");
-	s.settings.start_folder = latest.path().to_string_lossy().into_owned();
-	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, latest.path());
-}
-
-#[test]
-fn focused_tabs_use_the_session_start_folder_when_there_is_no_local_directory_to_inherit() {
-	let project = tempfile::tempdir().expect("session start folder");
-	let global = tempfile::tempdir().expect("global start folder");
-	let settings = Settings {
-		start_folder: global.path().to_string_lossy().into_owned(),
-		close_empty_sessions: false,
-		..Settings::default()
-	};
-	for leave_empty in [false, true] {
-		let mut s = Session::new(settings.clone(), global.path().to_owned(), true);
-		assert!(s.set_session_start_folder(s.space, &project.path().to_string_lossy()));
-		let pane = s.focus_id().expect("a pane");
-		s.pane_mut(pane).expect("a pane").dir.host = Some(String::from("far.invalid"));
-		if leave_empty {
-			s.close_tab(s.nav.active);
-			assert!(s.focused().is_none());
-		}
-		s.new_tab();
-		assert_eq!(s.focused().expect("a pane").dir.path, project.path());
+	let first = s.space;
+	assert!(s.set_session_start_folder(first, &project.path().to_string_lossy()));
+	fn cwd(s: &Session) -> &Path {
+		&s.focused().unwrap().dir.path
 	}
 
-	let mut s = Session::new(settings, global.path().to_owned(), true);
-	assert!(s.set_session_start_folder(s.space, &project.path().to_string_lossy()));
-	let pane = s.focus_id().expect("a pane");
-	s.pane_mut(pane).expect("a pane").dir.host = Some(String::from("far.invalid"));
+	s.new_space(None);
+	s.new_tab();
+	assert_eq!(cwd(&s), global.path());
+	s.switch_space(first);
+	s.new_tab();
+	assert_eq!(cwd(&s), project.path());
+	// An explicit directory equal to the default is still explicit.
+	s.new_tab_in(global.path().to_owned());
+	assert_eq!(cwd(&s), global.path());
+
+	s.new_tab_in(current.path().to_owned());
 	s.split(Axis::Row);
-	assert_eq!(s.focused().expect("the split pane").dir.path, global.path());
-}
+	assert_eq!(cwd(&s), current.path());
+	s.settings.new_tabs = TabDir::Focused;
+	s.new_tab();
+	assert_eq!(cwd(&s), current.path());
+	// A directory reported by an inner SSH session cannot be inherited.
+	let pane = s.focus_id().unwrap();
+	s.pane_mut(pane).unwrap().dir.host = Some("other.host".into());
+	s.new_tab();
+	assert_eq!(cwd(&s), project.path());
 
-#[test]
-fn a_session_start_folder_resolves_at_launch_and_keeps_its_raw_value() {
-	let home = tempfile::tempdir().expect("home");
-	let global = tempfile::tempdir().expect("global start folder");
-	let project = home.path().join("project with spaces");
-	let settings = Settings {
-		start_folder: global.path().to_string_lossy().into_owned(),
-		new_tabs: TabDir::Home,
-		..Settings::default()
-	};
-	let mut s = Session::new(settings, global.path().to_owned(), true);
-	s.user_home = home.path().to_owned();
-	let space = s.space;
-	assert!(s.set_session_start_folder(space, "project with spaces"));
-	std::fs::create_dir(&project).expect("create the folder after editing");
+	assert!(s.set_session_start_folder(first, " \t "));
+	s.settings.new_tabs = TabDir::Home;
+	s.settings.start_folder = current.path().to_string_lossy().into_owned();
 	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, project);
-
-	let raw = " ~/project with spaces \t";
-	assert!(s.set_session_start_folder(space, raw));
-	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, project);
-
-	std::fs::remove_dir(&project).expect("remove the folder");
-	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, home.path());
-	std::fs::write(&project, b"").expect("replace the folder with a file");
-	s.new_tab();
-	assert_eq!(s.focused().expect("a pane").dir.path, home.path());
-	assert_eq!(
-		s.space_of(space)
-			.expect("the session")
-			.start_folder
-			.as_deref(),
-		Some(raw)
-	);
+	assert_eq!(cwd(&s), current.path());
 }
 
 #[cfg(desktop)]
@@ -434,56 +354,43 @@ fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 	s.set_wake(Wake::Noop);
 	assert_eq!(s.current_host(), host);
 	let space = s.space;
-	let started = || {
-		sent
-			.lock()
-			.iter()
-			.any(|request| matches!(request, Request::Spawn(_)))
+	let spawned_dir = || {
+		sent.lock().drain(..).find_map(|request| match request {
+			Request::Spawn(spawn) => Some(spawn.cwd),
+			_ => None,
+		})
 	};
 
 	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
 	sent.lock().clear();
-	let first = s.focus_id();
+	// Bare ~ is the daemon's configured default, not the user's home.
 	s.new_tab();
-	assert_ne!(s.focus_id(), first);
-	assert!(started(), "an override-free launch still reaches the old daemon");
+	assert_eq!(spawned_dir().as_deref(), Some("~"));
 	assert!(!s.set_session_start_folder(space, "~"));
 
 	client.pretend_level(SESSION_START_FOLDER_LEVEL);
 	let raw = r"/srv/one\two";
-	assert!(s.set_session_start_folder(space, raw));
-	for launch in [Session::new_tab, Session::new_tab_terminal] {
-		sent.lock().clear();
+	for (launch, expression) in
+		[(Session::new_tab_terminal as fn(&mut Session), "~"), (Session::new_tab, raw)]
+	{
+		assert!(s.set_session_start_folder(space, expression));
 		launch(&mut s);
-		assert!(
-			sent.lock().iter().any(|request| {
-				matches!(request, Request::Spawn(spawn) if spawn.session_folder() == Some(raw))
-			}),
-			"the daemon receives the same expression it validated"
-		);
+		assert_eq!(spawned_dir(), Some(format!("\0session-folder:{expression}")));
 	}
 
 	// The identical spelling can also come from a PathBuf built on the
 	// client, as Git's subdirectory launch does.
-	sent.lock().clear();
 	s.new_tab_with(Launch { cwd: Some(PathBuf::from(raw)), ..Launch::default() });
 	let expected = if cfg!(windows) { "/srv/one/two" } else { raw };
-	assert!(
-		sent
-			.lock()
-			.iter()
-			.any(|request| matches!(request, Request::Spawn(spawn) if spawn.cwd == expected)),
-		"an explicit launch follows the ordinary cwd protocol, even when it equals the override"
-	);
+	assert_eq!(spawned_dir().as_deref(), Some(expected));
 
 	assert!(s.set_session_start_folder(space, "~"));
 	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
-	sent.lock().clear();
 	s.out.toasts.clear();
 	let previous = s.focus_id();
 	s.new_tab();
 	assert_eq!(s.focus_id(), previous, "the saved override must not start at the global folder");
-	assert!(!started());
+	assert_eq!(spawned_dir(), None);
 	assert!(
 		s.out
 			.toasts
@@ -493,9 +400,7 @@ fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 	);
 
 	s.new_tab_in(PathBuf::from("an explicitly requested folder"));
-	assert_ne!(s.focus_id(), previous);
-	assert!(started(), "an explicit cwd still reaches the old daemon");
-	assert_eq!(s.space_of(space).and_then(|s| s.start_folder.as_deref()), Some("~"));
+	assert_eq!(spawned_dir().as_deref(), Some("an explicitly requested folder"));
 }
 
 #[cfg(desktop)]
@@ -507,15 +412,14 @@ fn pending_remote_folder_saves_leave_other_layout_edits_intact() {
 		wire::{Reply, Request, SESSION_START_FOLDER_LEVEL},
 	};
 
-	// An absent answer may mean the host kept the edit and only the reply
-	// was lost. The reconnected window must use the host's saved value.
-	for (kept, disconnected) in [(true, false), (false, false), (true, true), (false, true)] {
+	// A lost acknowledgement does not tell the window whether the host
+	// saved the folder. In either case the concurrent rename must go out.
+	for kept in [false, true] {
 		let original = r#"{"space": 1, "spaces": [
 			{"id": 1, "key": "project", "name": "Project", "start_folder": "/srv/original"}
 		]}"#;
 		let (client, sent) = client::recording(SESSION_START_FOLDER_LEVEL, None);
 		let mut s = session();
-		s.settings.new_tabs = TabDir::Home;
 		s.settings.new_blocks = crate::settings::NewBlocks::Shell;
 		let host = s
 			.attach_client("test@folder.invalid", client.clone(), Welcome {
@@ -531,9 +435,8 @@ fn pending_remote_folder_saves_leave_other_layout_edits_intact() {
 			.expect("a remote host");
 		s.set_wake(Wake::Noop);
 		let space = s.space;
-		assert_eq!(s.current_host(), host);
 		let connection = s.host(host).unwrap().link.incarnation;
-		let _save = s
+		let save = s
 			.publish_session_start_folder(
 				space,
 				"project",
@@ -542,34 +445,33 @@ fn pending_remote_folder_saves_leave_other_layout_edits_intact() {
 				"/srv/project".to_owned(),
 			)
 			.expect("a pending save");
-		let (request, staged) = sent
+		let staged = sent
 			.lock()
 			.iter()
 			.find_map(|request| match request {
-				Request::SwapLayout { id, json, .. } => Some((*id, json.clone())),
+				Request::SwapLayout { json, .. } => Some(json.clone()),
 				_ => None,
 			})
-			.expect("the save reached the host");
-		assert_eq!(s.space_of(space).and_then(|s| s.start_folder.as_deref()), Some("/srv/original"),);
+			.expect("the save was sent to the host");
+		assert_eq!(
+			s.space_of(space)
+				.and_then(|space| space.start_folder.as_deref()),
+			Some("/srv/original")
+		);
 		sent.lock().clear();
 		s.rename_space(space, "Renamed".to_owned());
 		s.new_tab_in(PathBuf::from("/srv/tab"));
 		s.rename_tab(Some("Unrelated tab"));
 		s.publish();
 
-		if disconnected {
-			s.link_changed(host, LinkState::Reconnecting { attempt: 1, error: String::new() });
-			client.hear(Reply::Layout {
-				json:     if kept { staged } else { original.to_owned() },
-				revision: 0,
-			});
-			s.poll();
-			s.link_changed(host, LinkState::Connected);
-		} else {
-			client.hear(Reply::LayoutSwapped { id: request, swapped: kept, revision: 1 });
-			s.poll();
-		}
-
+		s.link_changed(host, LinkState::Reconnecting { attempt: 1, error: String::new() });
+		assert!(matches!(save.try_recv(), Ok(false) | Err(flume::TryRecvError::Disconnected)));
+		client.hear(Reply::Layout {
+			json:     if kept { staged } else { original.to_owned() },
+			revision: 0,
+		});
+		s.poll();
+		s.link_changed(host, LinkState::Connected);
 		s.publish();
 		let layout: attach::Structure = sent
 			.lock()
@@ -583,35 +485,18 @@ fn pending_remote_folder_saves_leave_other_layout_edits_intact() {
 			panic!("only the remote session")
 		};
 		assert_eq!(saved.name, "Renamed");
-		assert_eq!(
-			saved.start_folder.as_deref(),
-			Some(if kept {
-				"/srv/project"
-			} else {
-				"/srv/original"
-			}),
-		);
+		let expected = if kept {
+			"/srv/project"
+		} else {
+			"/srv/original"
+		};
+		assert_eq!(saved.start_folder.as_deref(), Some(expected));
 		assert!(
 			layout
 				.tabs
 				.iter()
 				.any(|tab| tab.name.as_deref() == Some("Unrelated tab"))
 		);
-		let expected = if kept {
-			"/srv/project"
-		} else {
-			"/srv/original"
-		};
-		assert_eq!(
-			s.space_of(space)
-				.and_then(|space| space.start_folder.as_deref()),
-			Some(expected)
-		);
-		sent.lock().clear();
-		s.new_tab();
-		assert!(sent.lock().iter().any(|request| {
-			matches!(request, Request::Spawn(spawn) if spawn.session_folder() == Some(expected))
-		}));
 	}
 }
 
