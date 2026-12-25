@@ -174,7 +174,6 @@ fn mount(
 
 fn set_draft(doc: &mut Document, input: NodeId, value: &str) {
 	doc.set_input_value(input, value);
-	doc.focus(input);
 	let end = value.chars().count();
 	doc.select_input_range(input, end, end);
 }
