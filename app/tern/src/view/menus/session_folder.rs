@@ -1,14 +1,19 @@
 //! Session identity and host connection checks for Start folder editing.
 
 use stencil_i18n::tr;
+use stencil_ui::{EventKind, Key, NodeId};
 
 use super::Tern;
 use crate::{
 	browse::Source,
-	daemon::client::Client,
 	session::{
 		Session,
 		hosts::{HostId, HostState, host_of, on_this_machine},
+	},
+	view::{
+		self,
+		git::pathpick::{self, Picker},
+		services::Capability,
 	},
 };
 
@@ -17,7 +22,7 @@ pub(in crate::view) struct Target {
 	id:          u64,
 	key:         String,
 	opened_host: HostId,
-	remote:      Option<(Client, u64)>,
+	connection:  Option<u64>,
 }
 
 pub(in crate::view) enum Error {
@@ -28,64 +33,128 @@ pub(in crate::view) enum Error {
 
 impl Target {
 	/// Captures the real remote host, never substituting the local filesystem.
-	pub(in crate::view) fn capture(app: &Tern, id: u64) -> Result<Self, Error> {
+	pub(in crate::view) fn capture(app: &Tern, id: u64) -> Result<(Self, String, String), Error> {
 		let space = app.session.space_of(id).ok_or(Error::Gone)?;
-		let remote = if on_this_machine(host_of(id)) {
+		let host = host_of(id);
+		let connection = if on_this_machine(host) {
 			None
 		} else {
-			let (client, connection) = Self::connected(&app.session, id)?;
-			Some((client.clone(), connection))
+			let generation = Self::connection(&app.session, host)?;
+			if !app.session.supports_space_start_folder(host) {
+				return Err(Error::Unsupported);
+			}
+			Some(generation)
 		};
-		Ok(Self { id, key: space.key.clone(), opened_host: app.session.current_host(), remote })
+		let target =
+			Self { id, key: space.key.clone(), opened_host: app.session.current_host(), connection };
+		Ok((target, space.name.clone(), space.start_folder.clone().unwrap_or_default()))
 	}
 
-	pub(in crate::view) fn host_switched(&self, app: &Tern) -> bool {
-		self.opened_host != app.session.current_host()
+	pub(in crate::view) fn source(&self, session: &Session) -> Source {
+		session.source_on(host_of(self.id))
 	}
 
-	pub(in crate::view) fn client(&self) -> Option<&Client> {
-		self.remote.as_ref().map(|(client, _)| client)
-	}
-
-	pub(in crate::view) fn source(&self) -> Source {
-		self.client().cloned().map_or(Source::Local, Source::Remote)
-	}
-
-	fn connected(session: &Session, id: u64) -> Result<(&Client, u64), Error> {
-		let host = session
-			.host(host_of(id))
-			.filter(|host| host.link.state == HostState::Connected)
-			.ok_or(Error::Disconnected)?;
-		let client = host.link.client().ok_or(Error::Disconnected)?;
-		if !session.supports_space_start_folder(host.id) {
-			return Err(Error::Unsupported);
-		}
-		Ok((client, host.link.incarnation))
+	fn connection(session: &Session, host: HostId) -> Result<u64, Error> {
+		session
+			.host(host)
+			.filter(|h| h.link.state == HostState::Connected && h.link.client().is_some())
+			.map(|h| h.link.incarnation)
+			.ok_or(Error::Disconnected)
 	}
 
 	/// Rechecks the captured Session and host before browsing or saving.
-	pub(in crate::view) fn check(&self, session: &Session) -> Result<(), Error> {
-		if !session
-			.space_of(self.id)
-			.is_some_and(|space| space.key == self.key)
-		{
+	fn check(&self, session: &Session) -> Result<(), Error> {
+		let space = session.space_of(self.id).ok_or(Error::Gone)?;
+		if space.key != self.key {
 			return Err(Error::Gone);
 		}
-		if let Some((client, connection)) = &self.remote {
-			let (current, incarnation) = Self::connected(session, self.id)?;
-			if !client.same(current) || *connection != incarnation {
-				return Err(Error::Disconnected);
-			}
+		if let Some(opened) = self.connection
+			&& Self::connection(session, host_of(self.id))? != opened
+		{
+			return Err(Error::Disconnected);
 		}
 		Ok(())
 	}
 
-	pub(in crate::view) fn submit(&self, session: &mut Session, value: &str) -> Result<(), Error> {
-		self.check(session)?;
-		session
-			.set_session_start_folder(self.id, value)
-			.then_some(())
-			.ok_or(Error::Gone)
+	/// Both surfaces own the same draft. Only dismissal and errors differ.
+	pub(in crate::view) fn bind(
+		self,
+		app: &mut Tern,
+		owner: NodeId,
+		picker: Picker,
+		sheet: Option<NodeId>,
+	) {
+		let input = picker.input;
+		app.ui
+			.set_state(owner, Editor { target: self, picker, sheet });
+		app.subscribe_tracked(owner, &[Capability::Browse, Capability::Session], move |app| {
+			view::defer_tracked(&mut app.ui, move |app| Editor::sync(app, owner));
+		});
+		// Let the picker handle Enter on a highlighted completion first.
+		app.ui.on_event(owner, EventKind::KeyDown, move |doc, ev| {
+			if ev.target == input
+				&& ev.key == Some(Key::Enter)
+				&& !(ev.mods.primary || ev.mods.secondary || ev.mods.alt || ev.is_prevented())
+			{
+				ev.prevent();
+				ev.stop();
+				view::defer(doc, move |app| Editor::save(app, owner));
+			}
+		});
+	}
+}
+
+pub(in crate::view) struct Editor {
+	target:            Target,
+	pub(super) picker: Picker,
+	/// Suggestion rows of a phone sheet, or None for a desktop popup.
+	sheet:             Option<NodeId>,
+}
+
+impl Editor {
+	fn close(app: &mut Tern, owner: NodeId, sheet: Option<NodeId>) {
+		if sheet.is_some() {
+			view::phone_sheet::close(app);
+		} else {
+			super::cancel_editor(app, owner);
+		}
+	}
+
+	pub(in crate::view) fn sync(app: &mut Tern, owner: NodeId) {
+		let Some(editor) = app.ui.state::<Self>(owner) else {
+			return;
+		};
+		let picker = editor.picker;
+		if editor.target.opened_host != app.session.current_host() {
+			Self::close(app, owner, editor.sheet);
+		} else if editor.target.check(&app.session).is_err() {
+			pathpick::invalidate_remote(&mut app.ui, picker);
+		} else {
+			pathpick::poll_picker(&mut app.ui, picker);
+		}
+	}
+
+	pub(in crate::view) fn save(app: &mut Tern, owner: NodeId) {
+		let Some(editor) = app.ui.state::<Self>(owner) else {
+			return;
+		};
+		let sheet = editor.sheet;
+		if editor.target.opened_host == app.session.current_host() {
+			let value = app.ui.input_value(editor.picker.input);
+			let result = editor.target.check(&app.session).and_then(|()| {
+				app.session
+					.set_session_start_folder(editor.target.id, value)
+					.then_some(())
+					.ok_or(Error::Unsupported)
+			});
+			if let Err(error) = result {
+				return match sheet {
+					Some(rows) => view::phone_start_folder::save_error(&mut app.ui, rows, error),
+					None => error.show(app),
+				};
+			}
+		}
+		Self::close(app, owner, sheet);
 	}
 }
 

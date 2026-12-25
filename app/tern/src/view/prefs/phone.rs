@@ -261,66 +261,10 @@ pub(super) fn suggest(label: &str, value: &str, local: bool) -> Vec<String> {
 			shells(&listed, value)
 		},
 		label if local && label == stencil_i18n::tr!("prefs.pages.global_start_folder") => {
-			suggest_folder(value)
+			crate::view::git::pathpick::suggest_folders(value, &crate::session::home_dir())
 		},
 		_ => Vec::new(),
 	}
-}
-
-/// The local subfolders matching `value`.
-pub(in crate::view) fn suggest_folder(value: &str) -> Vec<String> {
-	folders(value, &crate::session::home_dir(), subfolders)
-}
-
-/// The most folders Start folder suggests.
-const FOLDERS: usize = 8;
-
-/// The folders under `dir` by name, sorted (none where it cannot be read).
-fn subfolders(dir: &std::path::Path) -> Vec<String> {
-	let Ok(entries) = std::fs::read_dir(dir) else {
-		return Vec::new();
-	};
-	let mut names: Vec<String> = entries
-		.filter_map(Result::ok)
-		.filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-		.filter_map(|e| e.file_name().into_string().ok())
-		.collect();
-	names.sort_unstable_by_key(|n| n.to_lowercase());
-	names
-}
-
-/// The folders Start folder (`value`, read as
-/// [`crate::settings::start_folder_in`] reads it: `~` and relative paths
-/// under `home`) may go on to: those in the folder typed up to its last `/`
-/// (home before one) whose names start with the rest, case aside, hidden
-/// ones only once a `.` is typed; spelled as typed, `~/` before a bare
-/// name. `list` names a folder's folders.
-fn folders(
-	value: &str,
-	home: &std::path::Path,
-	list: impl Fn(&std::path::Path) -> Vec<String>,
-) -> Vec<String> {
-	let value = value.trim();
-	let (dir, leaf) = match value.rfind('/') {
-		Some(at) => value.split_at(at + 1),
-		None if value == "~" => ("~/", ""),
-		None => ("~/", value),
-	};
-	let path = match dir.strip_prefix('~') {
-		Some(rest) => home.join(rest.trim_start_matches('/')),
-		// An absolute path replaces `home`.
-		None => home.join(dir),
-	};
-	let leaf = stencil_i18n::search_key(leaf);
-	list(&path)
-		.into_iter()
-		.filter(|name| {
-			let lower = stencil_i18n::search_key(name);
-			lower.starts_with(&leaf) && (leaf.starts_with('.') || !name.starts_with('.'))
-		})
-		.take(FOLDERS)
-		.map(|name| format!("{dir}{name}"))
-		.collect()
 }
 
 /// The shells `/etc/shells` (`listed`) names that contain `value`
@@ -351,26 +295,5 @@ mod tests {
 		assert_eq!(shells(listed, "zs"), ["/bin/zsh"]);
 		assert_eq!(shells(listed, "/bin/zsh"), ["/bin/zsh"]);
 		assert!(shells(listed, "nu").is_empty());
-	}
-
-	#[test]
-	fn folder_suggestions_list_the_typed_folder_narrowed_by_its_rest() {
-		let home = std::path::Path::new("/home/can");
-		let list = |dir: &std::path::Path| match dir.to_str() {
-			Some("/home/can/") => {
-				vec![String::from(".config"), String::from("code"), String::from("Downloads")]
-			},
-			Some("/home/can/code/") => vec![String::from("stencil"), String::from("site")],
-			Some("/usr/") => vec![String::from("bin"), String::from("lib")],
-			_ => Vec::new(),
-		};
-		assert_eq!(folders("", home, list), ["~/code", "~/Downloads"]);
-		assert_eq!(folders("~", home, list), ["~/code", "~/Downloads"]);
-		assert_eq!(folders("d", home, list), ["~/Downloads"]);
-		assert_eq!(folders("~/.c", home, list), ["~/.config"]);
-		assert_eq!(folders("~/code/st", home, list), ["~/code/stencil"]);
-		assert_eq!(folders("code/", home, list), ["code/stencil", "code/site"]);
-		assert_eq!(folders("/usr/", home, list), ["/usr/bin", "/usr/lib"]);
-		assert!(folders("/nowhere/x", home, list).is_empty());
 	}
 }

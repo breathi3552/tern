@@ -180,19 +180,33 @@ impl Session {
 		how: Where,
 	) -> Option<u64> {
 		let plugin = self.plugin_pane(host, kind, args)?;
-		let cwd = match cwd {
-			Some(path) => Some(path),
-			None if host == self.current_host() => self.implicit_launch_dir(),
-			None if host == hosts::LOCAL => Some(self.local_home()),
-			None => Some(hosts::remote_home()),
-		};
-		// A tab's entire layout belongs to one host. Resolve the requested
-		// placement only after restoring that host's current session.
+		let was_current = host == self.current_host();
+		// Restore the destination host's session before resolving placement.
 		self.switch_host(host);
 		let focus = self.focus_id();
 		let how = if plugin.fullscreen { Where::Tab } else { how };
+		let target = match how {
+			Where::Split(target, _) if hosts::host_of(target) == host => {
+				if self.on_plane(target) {
+					Some(target)
+				} else {
+					let leaf = self.leaf_under(target);
+					(!self.indivisible(leaf)).then_some(leaf)
+				}
+			},
+			Where::Over(target) if hosts::host_of(target) == host && !self.indivisible(target) => self
+				.tab_of(target)
+				.filter(|&at| self.tabs[at].root.contains(target))
+				.map(|_| target),
+			_ => None,
+		};
+		let space = target
+			.and_then(|target| self.tab_of(target))
+			.map_or(self.space, |at| self.tabs[at].space);
+		let inherit = target.or_else(|| was_current.then_some(focus).flatten());
+		let cwd = cwd.or_else(|| Self::inherited_dir(self.pane(inherit?)?).map(ToOwned::to_owned));
 		// A plugin block runs no program to confine.
-		let id = self.add_pane_on(host, cwd, None, Some(plugin), None);
+		let id = self.add_pane_on(space, cwd, None, Some(plugin), None);
 		match how {
 			Where::Tab => self.open_beside(None, id),
 			Where::Pip => {

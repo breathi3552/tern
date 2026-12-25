@@ -57,66 +57,6 @@ impl Entry {
 	}
 }
 
-/// A streamed listing for path completion, buffered until the host finishes.
-pub(crate) struct RemoteChildren {
-	dir:     String,
-	hidden:  bool,
-	listing: Option<crate::daemon::client::Listing>,
-	entries: Vec<Entry>,
-}
-
-impl RemoteChildren {
-	/// Prefix edits reuse even an unfinished listing of the same directory.
-	pub(crate) fn request<'a>(
-		slot: &'a mut Option<Self>,
-		client: &crate::daemon::client::Client,
-		dir: &str,
-		prefix: &str,
-		dirs_only: bool,
-	) -> &'a Self {
-		let hidden = prefix.starts_with('.');
-		if slot
-			.as_ref()
-			.is_some_and(|old| old.dir != dir || old.hidden != hidden)
-		{
-			*slot = None;
-		}
-		slot.get_or_insert_with(|| {
-			let depth = crate::daemon::client::Depth::Children { hidden };
-			Self {
-				dir: dir.to_owned(),
-				hidden,
-				listing: Some(client.list_dir(dir, depth, dirs_only)),
-				entries: Vec::new(),
-			}
-		})
-	}
-
-	pub(crate) fn drain(&mut self) -> Option<crate::daemon::client::Listing> {
-		let (entries, done) = self.listing.as_ref()?.drain();
-		self.entries.extend(entries);
-		if done { self.listing.take() } else { None }
-	}
-
-	pub(crate) fn matching(&self, prefix: &str, dirs_only: bool) -> impl Iterator<Item = &Entry> {
-		let prefix = prefix.to_lowercase();
-		self.entries.iter().filter(move |entry| {
-			(entry.dir || !dirs_only) && entry.name().to_lowercase().starts_with(&prefix)
-		})
-	}
-
-	pub(crate) fn folders(&self, prefix: &str, limit: usize) -> Vec<String> {
-		if self.listing.is_some() {
-			return Vec::new();
-		}
-		self
-			.matching(prefix, true)
-			.take(limit)
-			.map(|entry| format!("{}{}", self.dir, entry.name()))
-			.collect()
-	}
-}
-
 /// Sorts `entries` into Files' order ([`stencil_files::sort::order`]:
 /// directories first, then names naturally, case-insensitively); listings
 /// arriving in pieces are re-sorted with it.

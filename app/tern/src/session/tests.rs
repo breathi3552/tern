@@ -306,6 +306,10 @@ fn session_start_folder_changes_only_eligible_tabs_in_that_session() {
 	// An explicit directory equal to the default is still explicit.
 	s.new_tab_in(global.path().to_owned());
 	assert_eq!(cwd(&s), global.path());
+	let program = s
+		.new_tab_with(Launch { command: Some("echo ready".into()), ..Launch::default() })
+		.expect("program tab");
+	assert_eq!(s.pane(program).unwrap().dir.path, project.path());
 
 	s.new_tab_in(current.path().to_owned());
 	s.split(Axis::Row);
@@ -318,6 +322,23 @@ fn session_start_folder_changes_only_eligible_tabs_in_that_session() {
 	s.pane_mut(pane).unwrap().dir.host = Some("other.host".into());
 	s.new_tab();
 	assert_eq!(cwd(&s), project.path());
+	s.pane_mut(s.focus_id().unwrap()).unwrap().dir.host = Some("other.host".into());
+	s.split(Axis::Row);
+	assert_eq!(cwd(&s), project.path());
+	s.pane_mut(s.focus_id().unwrap()).unwrap().dir.host = Some("other.host".into());
+	let agent = s.new_agent_block("echo agent".into());
+	assert_eq!(s.pane(agent).unwrap().dir.path, project.path());
+	s.pane_mut(s.focus_id().unwrap()).unwrap().dir.host = Some("other.host".into());
+	let plugin = s
+		.new_plugin_block(
+			hosts::LOCAL,
+			tern_plugins::catalog::CANVAS,
+			Vec::new(),
+			None,
+			file::Where::Tab,
+		)
+		.expect("local canvas");
+	assert_eq!(s.pane(plugin).unwrap().dir.path, project.path());
 
 	assert!(s.set_session_start_folder(first, " \t "));
 	s.settings.new_tabs = TabDir::Home;
@@ -392,6 +413,20 @@ fn remote_session_start_folders_use_host_session_ids_and_require_peer_support() 
 		drop(requests);
 		assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(space)))));
 	}
+	s.new_tab_with(Launch { command: Some("echo program".into()), ..Launch::default() });
+	assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(space)))));
+
+	let target = s.focus_id().unwrap();
+	s.pane_mut(target).unwrap().dir.host = Some("nested.ssh".into());
+	let other_space = s.new_space(None);
+	assert_ne!(other_space, space);
+	sent.lock().clear();
+	let split = s
+		.split_at(target, Dir::Right, Launch::default())
+		.expect("background split");
+	assert_eq!(s.tabs[s.tab_of(split).unwrap()].space, space);
+	assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(space)))));
+	s.switch_space(space);
 
 	// The identical spelling can also come from a PathBuf built on the
 	// client, as Git's subdirectory launch does.
@@ -402,6 +437,10 @@ fn remote_session_start_folders_use_host_session_ids_and_require_peer_support() 
 	s.settings.new_blocks = crate::settings::NewBlocks::Ask;
 	s.new_tab();
 	let chooser = s.focus_id().unwrap();
+	let saved = attach::SavedPane::of(s.pane(chooser).unwrap(), hosts::native(chooser));
+	let saved: attach::SavedPane =
+		serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+	*s.pane_mut(chooser).unwrap() = saved.pane(host, chooser);
 	s.await_choice(chooser);
 	s.new_block(BlockKind::Shell);
 	assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(space)))));
@@ -421,6 +460,8 @@ fn remote_session_start_folders_use_host_session_ids_and_require_peer_support() 
 			.any(|notice| notice.level == ToastLevel::Error),
 		"the unsupported launch is reported"
 	);
+	s.new_tab_with(Launch { command: Some("echo blocked".into()), ..Launch::default() });
+	assert_eq!(spawned_dir(), None, "an implicit command directory must not bypass the override");
 
 	s.new_tab_in(PathBuf::from("an explicitly requested folder"));
 	assert_eq!(spawned_dir(), Some(("an explicitly requested folder".into(), None)));
