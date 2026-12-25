@@ -255,9 +255,7 @@ pub(crate) fn expand_home(path: &str) -> PathBuf {
 	let home = crate::session::home_dir();
 	match path.strip_prefix('~') {
 		Some("") => home,
-		Some(rest) if rest.starts_with(std::path::is_separator) => {
-			home.join(rest.trim_start_matches(std::path::is_separator))
-		},
+		Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
 		_ => crate::pathlink::host_path(Path::new(path)).unwrap_or_else(|| home.join(path)),
 	}
 }
