@@ -190,7 +190,7 @@ struct Listing {
 	root:       NodeId,
 	kind:       Kind,
 	source:     Source,
-	on_change:  Option<OnChange>,
+	on_change:  OnChange,
 	/// The folder part and name prefix last listed ([`split`]).
 	asked:      (String, String),
 	/// That folder as its arrived listing named it.
@@ -236,8 +236,8 @@ pub struct Opts<'a> {
 	pub inline:      bool,
 	/// Where it lists (the host the path is on).
 	pub source:      Source,
-	/// Hears edits and completions, if the host applies them as they happen.
-	pub on_change:   Option<OnChange>,
+	/// Hears edits and completions.
+	pub on_change:   OnChange,
 }
 
 /// Mounts a picker into `parent` and lists the initial completions.
@@ -659,11 +659,7 @@ pub fn refresh(app: &mut Tern, input: NodeId) {
 /// The field changed: re-list and tell the host.
 fn input(app: &mut Tern, node: NodeId) {
 	refresh(app, node);
-	let Some(on_change) = app
-		.ui
-		.state::<Listing>(node)
-		.and_then(|p| p.on_change.clone())
-	else {
+	let Some(on_change) = app.ui.state::<Listing>(node).map(|p| p.on_change.clone()) else {
 		return;
 	};
 	let text = app.ui.input_value(node).to_owned();
@@ -683,9 +679,7 @@ fn apply(app: &mut Tern, input: NodeId, i: usize) {
 	app.ui.set_input_value(input, &text);
 	app.ui.focus(input);
 	refresh(app, input);
-	if let Some(on_change) = on_change {
-		on_change(app, &text);
-	}
+	on_change(app, &text);
 }
 
 /// ↑/↓ highlight; Tab completes a partial name or moved highlight (otherwise
@@ -892,7 +886,7 @@ mod tests {
 				kind: Kind::Dir,
 				inline: true,
 				source: Source::Local,
-				on_change: Some(Rc::new(move |_, text| text.clone_into(&mut observed.borrow_mut()))),
+				on_change: Rc::new(move |_, text| text.clone_into(&mut observed.borrow_mut())),
 			})
 			.input;
 			app.ui.focus(field);

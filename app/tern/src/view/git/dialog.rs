@@ -1253,7 +1253,7 @@ fn picker(
 		kind,
 		inline: true,
 		source,
-		on_change: Some(Rc::new(picked)),
+		on_change: Rc::new(picked),
 	};
 	let picker = pathpick::mount(app, field, &opts);
 	app.git.dialog.fields.push((f, picker.input));

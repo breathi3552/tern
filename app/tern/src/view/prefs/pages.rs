@@ -469,12 +469,12 @@ fn start_folder_picker(
 			kind: pathpick::Kind::Dir,
 			inline: false,
 			source,
-			on_change: Some(std::rc::Rc::new(move |app: &mut Tern, text: &str| {
+			on_change: std::rc::Rc::new(move |app: &mut Tern, text: &str| {
 				super::with_model(&mut app.ui, prefs, |m| {
 					text.clone_into(&mut super::remote::settings(m, at).start_folder);
 				});
 				stencil_kit::prefs::save_soon::<TernPrefsModel>(&mut app.ui, app.prefs.kit, at);
-			})),
+			}),
 		};
 		super::mount_path(app, ctl, &opts);
 	});
@@ -1337,12 +1337,12 @@ fn omp_folder(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 			kind:        pathpick::Kind::Dir,
 			inline:      false,
 			source:      crate::browse::Source::Local,
-			on_change:   Some(std::rc::Rc::new(move |app: &mut Tern, text: &str| {
+			on_change:   std::rc::Rc::new(move |app: &mut Tern, text: &str| {
 				super::with_model(&mut app.ui, prefs, |m| {
 					text.trim().clone_into(&mut m.settings.omp_dir);
 				});
 				stencil_kit::prefs::save_soon::<TernPrefsModel>(&mut app.ui, app.prefs.kit, At::Client);
-			})),
+			}),
 		};
 		super::mount_path(app, ctl, &opts);
 	});
