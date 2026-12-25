@@ -27,8 +27,6 @@ pub use layout::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-#[cfg(native)]
-pub(crate) use shell::start_folder_path;
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
 	LENSES_ENV, LENSES_OFF_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape,

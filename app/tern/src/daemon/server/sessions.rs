@@ -284,7 +284,7 @@ pub(super) const DIR_BATCH: usize = 1024;
 pub(super) fn list(
 	id: u64,
 	root: &Path,
-	depth: Option<Depth>,
+	depth: Depth,
 	dirs_only: bool,
 	stop: &AtomicBool,
 	tx: &Outbox,
@@ -305,10 +305,7 @@ pub(super) fn list(
 		},
 	}
 	match depth {
-		None => {
-			send(Vec::new(), true, None);
-		},
-		Some(Depth::Children { hidden }) => {
+		Depth::Children { hidden } => {
 			let mut entries = browse::children(root, dirs_only, hidden);
 			while entries.len() > DIR_BATCH {
 				let rest = entries.split_off(DIR_BATCH);
@@ -319,7 +316,7 @@ pub(super) fn list(
 			}
 			send(entries, true, None);
 		},
-		Some(Depth::Tree) => {
+		Depth::Tree => {
 			let walk = Walk::start(root.to_path_buf(), dirs_only, stencil_thread::Wake::Noop);
 			while let Some(batch) = walk.recv() {
 				if stop.load(Ordering::Relaxed) {
@@ -879,14 +876,7 @@ impl Daemon {
 		};
 		let stop = client.sessions.listing(id);
 		let tx = client.conn.tx.clone();
-		// A Session save needs only the metadata check, not the directory
-		// contents.
-		let (root, depth) = match Spawn::session_folder(path) {
-			Some(folder) => {
-				(crate::settings::start_folder_path(folder, &crate::session::home_dir()), None)
-			},
-			None => (expand_home(path), Some(depth)),
-		};
+		let root = expand_home(path);
 		if let Err(error) =
 			stencil_thread::Builder::new("tern-daemon-list", stencil_thread::Qos::User)
 				.spawn(move || list(id, &root, depth, dirs_only, &stop, &tx))

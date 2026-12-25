@@ -1923,11 +1923,7 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		kind:        pathpick::Kind::Dir,
 		inline:      true,
 		source:      target.source(),
-		on_change:   Rc::new(move |app, _| {
-			if let Some(editor) = app.ui.state_mut::<SessionFolder>(pop) {
-				editor.target.cancel_validation();
-			}
-		}),
+		on_change:   Rc::new(|_, _| {}),
 	});
 	let input = picker.input;
 	app.ui.set_attr(input, "aria-label", label.into_owned());

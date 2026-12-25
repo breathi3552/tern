@@ -435,22 +435,17 @@ pub fn start_folder_in(text: &str, home: &Path) -> PathBuf {
 	if text.is_empty() {
 		return home.to_path_buf();
 	}
-	let dir = start_folder_path(text, home);
-	if dir.is_dir() {
-		return dir;
-	}
-	tracing::warn!(start_folder = text, "the start folder is not a folder: starting at home");
-	home.to_path_buf()
-}
-
-/// Expand without falling back: an editor must reject a missing directory.
-pub(crate) fn start_folder_path(text: &str, home: &Path) -> PathBuf {
-	match text.strip_prefix('~') {
+	let dir = match text.strip_prefix('~') {
 		Some("") => home.to_path_buf(),
 		Some(rest) if rest.starts_with(std::path::is_separator) => {
 			home.join(rest.trim_start_matches(std::path::is_separator))
 		},
 		// An absolute path replaces `home`.
 		_ => home.join(text),
+	};
+	if dir.is_dir() {
+		return dir;
 	}
+	tracing::warn!(start_folder = text, "the start folder is not a folder: starting at home");
+	home.to_path_buf()
 }
