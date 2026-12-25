@@ -11,17 +11,15 @@
 //! later (a dialog, a host still to answer) lands there too, unless focus
 //! moved on meanwhile. Closing it (Esc, ⌘W) closes it as any block.
 
-use std::path::PathBuf;
-
-use super::{Body, Pane, Session, hosts};
+use super::{Body, Pane, Session, WorkDir, hosts};
 
 /// What a chooser block calls itself (its header, tab and palette rows).
 pub const TITLE: &str = "New block";
 
 impl Pane {
 	/// A chooser block in `cwd`, where the block chosen starts.
-	pub(super) fn chooser_block(id: u64, cwd: PathBuf) -> Self {
-		Self { body: Body::Chooser, ..Self::new(id, cwd, None) }
+	pub(super) fn chooser_block(id: u64, cwd: WorkDir) -> Self {
+		Self { body: Body::Chooser, ..Self::starting(id, cwd, None) }
 	}
 
 	/// Whether it is a chooser block.
@@ -33,7 +31,7 @@ impl Pane {
 impl Session {
 	/// Adds a chooser block on host `host` in `cwd`, placed nowhere yet
 	/// (the caller puts it in a tab next). Returns its id.
-	pub(super) fn add_chooser(&mut self, host: hosts::HostId, cwd: PathBuf) -> u64 {
+	pub(super) fn add_chooser(&mut self, host: hosts::HostId, cwd: WorkDir) -> u64 {
 		let id = self.id_on(host);
 		tracing::debug!(id, host, "block chooser opened");
 		self.push_pane(Pane::chooser_block(id, cwd));

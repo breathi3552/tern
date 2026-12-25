@@ -166,8 +166,6 @@ pub struct Pane {
 	pub term:                 Option<Terminal>,
 	/// Where it works ([`WorkDir`]).
 	pub dir:                  WorkDir,
-	/// A pending launch uses the Session's path expression on its host.
-	pub(super) session_cwd:   bool,
 	/// The title the program set (OSC 0/2), empty when none. The running
 	/// command's first surface clears it: until then it is the shell's.
 	pub title:                String,
@@ -964,17 +962,38 @@ impl HibernatedMeta {
 
 /// Where a pane works: its directory, the host that reported it, and
 /// whether its shell did.
+#[derive(Clone)]
 pub struct WorkDir {
 	/// The working directory: where it started, then what the shell reports
 	/// (OSC 7), or, with no shell reporting it (an agent), where its daemon
 	/// sees its program work.
-	pub path:     PathBuf,
+	pub path:                  PathBuf,
 	/// The host that reported `cwd` when it isn't this machine (`ssh` in the
 	/// pane, or a remote host's shell): `cwd` names a directory there.
-	pub host:     Option<String>,
+	pub host:                  Option<String>,
 	/// The shell reported its directory (OSC 7) at least once; otherwise
 	/// `cwd` is where it started or where its program moved.
-	pub reported: bool,
+	pub reported:              bool,
+	/// Only until the daemon starts this block, including a chooser's selection.
+	pub(super) session_folder: bool,
+}
+
+impl WorkDir {
+	pub(super) fn new(path: PathBuf) -> Self {
+		Self { path, host: None, reported: false, session_folder: false }
+	}
+
+	pub(super) fn session_folder(path: &str) -> Self {
+		Self { session_folder: true, ..Self::new(PathBuf::from(path)) }
+	}
+
+	pub(super) fn spawn_path(&mut self) -> String {
+		if std::mem::take(&mut self.session_folder) {
+			crate::daemon::wire::Spawn::session_folder_cwd(&self.path.to_string_lossy())
+		} else {
+			stencil_files::proto::path_string(&self.path)
+		}
+	}
 }
 
 /// The commands a pane's shell reported: the one running, the ones that
@@ -1134,6 +1153,10 @@ impl Pane {
 	/// A block about to start in `cwd`, running `command` (`None`: the
 	/// shell).
 	pub(super) fn new(id: u64, cwd: PathBuf, command: Option<String>) -> Self {
+		Self::starting(id, WorkDir::new(cwd), command)
+	}
+
+	pub(super) fn starting(id: u64, dir: WorkDir, command: Option<String>) -> Self {
 		Self {
 			id,
 			agent: AgentTurn {
@@ -1156,8 +1179,7 @@ impl Pane {
 				reports:    false,
 			},
 			term: None,
-			dir: WorkDir { path: cwd, host: None, reported: false },
-			session_cwd: false,
+			dir,
 			title: String::new(),
 			surfaced: false,
 			exited: None,
