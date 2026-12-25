@@ -140,7 +140,9 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 						*saved = space.clone();
 					}
 				} else if space.start_folder == was.start_folder
-					&& !was.key.is_empty() && space.key == was.key && saved.key == was.key
+					&& !was.key.is_empty()
+					&& space.key == was.key
+					&& saved.key == was.key
 					&& same_except_start_folder(was, saved)
 				{
 					// A folder save can have reached the daemon before its

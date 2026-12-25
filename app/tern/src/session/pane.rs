@@ -160,63 +160,63 @@ impl Body {
 /// block kind (git, SQLite, notebook, board): its [`Body`].
 pub struct Pane {
 	/// Stable id (the view's grid key).
-	pub id:                   u64,
+	pub id: u64,
 	/// The program, `None` before it starts, after it exits or when it
 	/// could not start.
-	pub term:                 Option<Terminal>,
+	pub term: Option<Terminal>,
 	/// Where it works ([`WorkDir`]).
-	pub dir:                  WorkDir,
+	pub dir: WorkDir,
 	/// A pending launch uses the Session's path expression on its host.
 	pub(super) session_start_folder: bool,
 	/// The title the program set (OSC 0/2), empty when none. The running
 	/// command's first surface clears it: until then it is the shell's.
-	pub title:                String,
+	pub title: String,
 	/// The running command opened a surface (a program speaking the surface
 	/// protocol); a new command resets it.
-	pub surfaced:             bool,
+	pub surfaced: bool,
 	/// The commands its shell reported ([`PaneCommands`]).
-	pub commands:             PaneCommands,
+	pub commands: PaneCommands,
 	/// The program exited with this status (the pane stays to show it).
-	pub exited:               Option<i32>,
+	pub exited: Option<i32>,
 	/// Why the program could not start.
-	pub error:                Option<String>,
+	pub error: Option<String>,
 	/// What its program signalled ([`PaneSignals`]).
-	pub signals:              PaneSignals,
+	pub signals: PaneSignals,
 	/// Its agent and the prompt handed to it ([`AgentTurn`]).
-	pub agent:                AgentTurn,
+	pub agent: AgentTurn,
 	/// The exited program's screen, its surfaces closed (kept to draw the
 	/// transcript it left without its live parts).
-	pub ended:                Option<Terminal>,
+	pub ended: Option<Terminal>,
 	/// What it shows.
-	pub body:                 Body,
+	pub body: Body,
 	/// The note attached to it (`note:<id>`, [`Session::pane_note`]):
 	/// the structure names it, so it outlives every block showing it.
-	pub note:                 Option<String>,
+	pub note: Option<String>,
 	/// The plugin block it runs in place of a program ([`Body::Program`]
 	/// still: its host runs the block like a program).
-	pub plugin:               Option<PluginPane>,
+	pub plugin: Option<PluginPane>,
 	/// What the tmux client running in it shows, as its daemon reports
 	/// ([`tmux`]); `None` while none runs there.
-	pub tmux:                 Option<tmux::Tmux>,
+	pub tmux: Option<tmux::Tmux>,
 	/// Its program exiting with status 0 ends its whole session (`tern new
 	/// … --end-on-success`); the structure keeps it.
-	pub end_on_success:       bool,
+	pub end_on_success: bool,
 	/// The block its next start brings back, as its host's daemon numbers
 	/// it: one closed with its tab, or itself when it restarts to go on with
 	/// what it runs
 	/// ([`Spawn::reopens`](crate::daemon::wire::Spawn::reopens)).
-	pub(super) reopens:       Option<u64>,
+	pub(super) reopens: Option<u64>,
 	/// The shell it runs on this machine (the Shell setting's program, else
 	/// the login shell); empty on a remote host, whose daemon picks its own
 	/// ([`Pane::shell`]).
-	pub(super) shell:         String,
+	pub(super) shell: String,
 	/// Whether `title` only names `cwd` ([`echoes_dir`]) as last worked out,
 	/// with what it was worked out from: it reads the home directory and
 	/// this machine's name, which a frame asking every pane's label must
 	/// not do again while title and directory hold.
-	pub(super) echo:          RefCell<Option<Echo>>,
+	pub(super) echo: RefCell<Option<Echo>>,
 	/// The formatted directory and its inputs, shared by every view of the pane.
-	pub(super) place:         RefCell<Option<super::place::Cached>>,
+	pub(super) place: RefCell<Option<super::place::Cached>>,
 	/// The last streamed frame classified by [`Session::poll`], not the
 	/// current screen. An attach, a direct replay or the background parser
 	/// can change that between polls: use [`Terminal::with_screen_summary`].
@@ -224,42 +224,42 @@ pub struct Pane {
 	/// Its daemon put it to sleep ([`Update::Hibernated`](crate::daemon::client::Update::Hibernated)):
 	/// no program runs; `term`, when the window holds one, shows its frozen
 	/// screen and surface.
-	pub hibernated:           bool,
+	pub hibernated: bool,
 	/// Awaiting confirmation of an atomic restart; its old program may survive.
-	pub(super) restarting:    bool,
+	pub(super) restarting: bool,
 	/// Request id of the in-flight atomic restart (`Request::RestartPane`), if
 	/// any.
-	pub(crate) restart_id:    Option<u64>,
+	pub(crate) restart_id: Option<u64>,
 	/// Latest daemon instance generation observed for this pane.
-	pub(super) instance:      u64,
+	pub(super) instance: u64,
 	/// It sleeps and its wake is under way: its live screen follows.
-	pub waking:               bool,
+	pub waking: bool,
 	/// Its daemon never puts it to sleep ([`Session::set_keep_awake`]).
-	pub keep_awake:           bool,
+	pub keep_awake: bool,
 	/// The daemon has a resume recipe and no hard blocker for this pane.
-	pub can_sleep:            bool,
+	pub can_sleep: bool,
 	/// Why its last wake failed, while it still sleeps.
-	pub wake_error:           Option<String>,
+	pub wake_error: Option<String>,
 	/// What its daemon showed of it asleep, kept to rebuild `term` in place
 	/// when it comes back into sight ([`Session::hydrate_hibernated_pane`]).
-	pub hibernate_meta:       Option<HibernatedMeta>,
+	pub hibernate_meta: Option<HibernatedMeta>,
 	/// Cold chunks of its sleeping surface asked of its daemon and not come
 	/// yet ([`Session::request_surface_chunk`]).
-	pub pending_chunks:       stencil_hash::HashSet<u32>,
+	pub pending_chunks: stencil_hash::HashSet<u32>,
 	/// Local editing and subsequent input in delivery order, shared with the
 	/// frozen terminal.
-	pub(crate) wake_input:    Option<WakeQueue>,
+	pub(crate) wake_input: Option<WakeQueue>,
 	/// Input whose original chat cannot safely be identified, never sent to a
 	/// program.
-	pub(crate) unsent:        Option<String>,
+	pub(crate) unsent: Option<String>,
 	/// Show the recovered draft when its pane next has focus.
-	pub(crate) show_unsent:   bool,
+	pub(crate) show_unsent: bool,
 	/// The outstanding Find generation and its reply, if delivered.
-	pub(crate) cold_search:   Option<ColdSearch>,
+	pub(crate) cold_search: Option<ColdSearch>,
 	/// The notes plugins set on its text, which its surface views draw.
-	pub notes:                PaneNotes,
+	pub notes: PaneNotes,
 	/// Notes and file badges plugins contribute to this git pane, never saved.
-	pub git_annotations:      git::annotations::Annotations,
+	pub git_annotations: git::annotations::Annotations,
 }
 
 /// The notes plugins set on a pane's text (`cx.session:annotate`), which

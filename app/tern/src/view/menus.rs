@@ -1473,9 +1473,12 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 		return;
 	}
 	let row = |command: Command| {
-		MenuItem::new(command.label_in(app))
-			.lead(command.icon())
-			.sub(keycaps(command))
+		let mut item = MenuItem::new(command.label_in(app)).sub(keycaps(command));
+		item.lead = Some(MenuChild::new(move |doc, parent| {
+			let glyph = stencil_icons::IconHandle::mount(command.icon(), doc, parent);
+			doc.set_attr(glyph.root, "data-command", command.id());
+		}));
+		item
 	};
 	let mut items = vec![row(Command::RenameSession).on_click(move |doc: &mut Document| {
 		super::defer(doc, move |app| rename_session(app, space, head));

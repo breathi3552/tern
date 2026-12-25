@@ -35,7 +35,7 @@ struct RemoteFolders {
 
 impl RemoteFolders {
 	fn matches(&self, dir: &str, leaf: &str) -> bool {
-		self.dir == dir && self.hidden == leaf.starts_with('.')
+		self.dir == dir && self.hidden == crate::browse::shows_hidden_children(leaf)
 	}
 
 	fn suggestions(&self, leaf: &str) -> Vec<String> {
@@ -209,7 +209,7 @@ fn refresh_suggestions(app: &mut Tern, node: NodeId) {
 				}
 				folders.suggestions(leaf)
 			} else {
-				let hidden = leaf.starts_with('.');
+				let hidden = crate::browse::shows_hidden_children(leaf);
 				editor.folders = Some(RemoteFolders {
 					dir: dir.to_owned(),
 					hidden,

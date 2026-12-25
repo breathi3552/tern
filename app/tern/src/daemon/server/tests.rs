@@ -1406,8 +1406,12 @@ fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
 	use serde_json::{Value, json};
 
 	fn space(layout: &Value, id: u64) -> &Value {
-		layout["spaces"].as_array().unwrap().iter()
-			.find(|space| space["id"] == id).expect("the session is kept")
+		layout["spaces"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.find(|space| space["id"] == id)
+			.expect("the session is kept")
 	}
 
 	for every in [false, true] {
@@ -1457,12 +1461,15 @@ fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
 			configured["spaces"][0]["start_folder"] = json!("~/API files");
 			configured["spaces"][1]["start_folder"] = json!("~/old docs");
 			save(&mut daemon, 1, &configured);
-			save(&mut daemon, 2, &json!({"space": 2, "spaces": [
-				{"id": 2, "key": "second", "name": "Web", "start_folder": "/srv/web"},
-			]}));
+			save(
+				&mut daemon,
+				2,
+				&json!({"space": 2, "spaces": [
+					{"id": 2, "key": "second", "name": "Web", "start_folder": "/srv/web"},
+				]}),
+			);
 
-			let (old, layout) =
-				open(&mut daemon, 4, wire::SESSION_START_FOLDER_LEVEL - 1, "", every);
+			let (old, layout) = open(&mut daemon, 4, wire::SESSION_START_FOLDER_LEVEL - 1, "", every);
 			let mut layout = layout.expect("the old window reads the layout");
 			let spaces = layout["spaces"].as_array_mut().expect("saved sessions");
 			for space in spaces.iter_mut() {
@@ -1477,7 +1484,11 @@ fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
 			]);
 			layout["panes"] = json!([{"id": 7, "cwd": "/original", "command": null}]);
 			if swaps {
-				send(&mut daemon, 4, Request::SwapLayout { id: 1, base: 0, json: layout.to_string() });
+				send(&mut daemon, 4, Request::SwapLayout {
+					id:   1,
+					base: 0,
+					json: layout.to_string(),
+				});
 				assert!(heard(&old).iter().any(|reply| {
 					matches!(reply, Reply::LayoutSwapped { id: 1, swapped: true, .. })
 				}));
@@ -1488,8 +1499,11 @@ fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
 			let (current, saved) = open(&mut daemon, 5, wire::VERSION, "", every);
 			let mut saved = saved.expect("the current window reads back the edit");
 			assert_eq!(space(&saved, 1)["name"], "API renamed");
-			assert_eq!(space(&saved, 1)["start_folder"], "~/API files",
-				"old client writing every={every}, swap={swaps} must not erase the override");
+			assert_eq!(
+				space(&saved, 1)["start_folder"],
+				"~/API files",
+				"old client writing every={every}, swap={swaps} must not erase the override"
+			);
 			assert_eq!(space(&saved, 3)["key"], "replacement");
 			assert_eq!(space(&saved, 3).get("start_folder"), None);
 			if every {
@@ -1497,12 +1511,21 @@ fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
 			}
 			assert_eq!(saved["tabs"][0]["id"], 12);
 			assert_eq!(saved["panes"][0]["cwd"], "/original");
-			saved["spaces"].as_array_mut().unwrap().iter_mut().find(|space| space["id"] == 1)
-				.unwrap().as_object_mut().unwrap().remove("start_folder");
+			saved["spaces"]
+				.as_array_mut()
+				.unwrap()
+				.iter_mut()
+				.find(|space| space["id"] == 1)
+				.unwrap()
+				.as_object_mut()
+				.unwrap()
+				.remove("start_folder");
 			send(&mut daemon, 5, Request::SwapLayout { id: 2, base: 0, json: saved.to_string() });
-			assert!(heard(&current).iter().any(|reply| {
-				matches!(reply, Reply::LayoutSwapped { id: 2, swapped: true, .. })
-			}));
+			assert!(
+				heard(&current)
+					.iter()
+					.any(|reply| { matches!(reply, Reply::LayoutSwapped { id: 2, swapped: true, .. }) })
+			);
 			let (_reopened, saved) = open(&mut daemon, 6, wire::VERSION, "", every);
 			let saved = saved.expect("the cleared layout still holds the tab");
 			assert_eq!(space(&saved, 1).get("start_folder"), None);
@@ -3810,27 +3833,33 @@ fn session_start_folder_spawns_in_the_literal_host_directory() {
 		(9, Spawn::session_folder_cwd("~"), &home),
 	] {
 		let output = run.path().join(pane.to_string());
-		daemon.note(Note::Request(1, Request::Spawn(Spawn {
-			pane,
-			cwd,
-			program: String::from("/bin/sh"),
-			args: vec![
-				String::from("-c"),
-				String::from("pwd -P > \"$1\""),
-				String::from("sh"),
-				output.to_str().unwrap().to_owned(),
-			],
-			cols: 80,
-			rows: 24,
-			theme: None,
-			keep_open: false,
-			prompt: None,
-			plugin: None,
-			limits: None,
-			reopens: None,
-		})));
+		daemon.note(Note::Request(
+			1,
+			Request::Spawn(Spawn {
+				pane,
+				cwd,
+				program: String::from("/bin/sh"),
+				args: vec![
+					String::from("-c"),
+					String::from("pwd -P > \"$1\""),
+					String::from("sh"),
+					output.to_str().unwrap().to_owned(),
+				],
+				cols: 80,
+				rows: 24,
+				theme: None,
+				keep_open: false,
+				prompt: None,
+				plugin: None,
+				limits: None,
+				reopens: None,
+			}),
+		));
 		run_until(&mut daemon, &wakeup, &[&window], |daemon, _| {
-			daemon.panes.get(&pane).is_some_and(|pane| pane.exited.is_some())
+			daemon
+				.panes
+				.get(&pane)
+				.is_some_and(|pane| pane.exited.is_some())
 		});
 		let cwd = std::fs::read_to_string(output).expect("working directory the program observed");
 		assert_eq!(Path::new(cwd.trim_end_matches('\n')), expected.canonicalize().unwrap());

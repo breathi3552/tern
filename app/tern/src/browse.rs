@@ -63,6 +63,10 @@ pub(crate) struct RemoteChildren {
 	pub(crate) entries: Vec<Entry>,
 }
 
+pub(crate) fn shows_hidden_children(prefix: &str) -> bool {
+	prefix.starts_with('.')
+}
+
 impl RemoteChildren {
 	pub(crate) fn new(
 		client: &crate::daemon::client::Client,
@@ -70,7 +74,7 @@ impl RemoteChildren {
 		prefix: &str,
 		dirs_only: bool,
 	) -> Self {
-		let depth = crate::daemon::client::Depth::Children { hidden: prefix.starts_with('.') };
+		let depth = crate::daemon::client::Depth::Children { hidden: shows_hidden_children(prefix) };
 		Self { listing: client.list_dir(dir, depth, dirs_only), entries: Vec::new() }
 	}
 

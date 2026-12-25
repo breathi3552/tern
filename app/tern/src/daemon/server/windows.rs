@@ -1078,7 +1078,8 @@ impl Daemon {
 
 	/// Whether layout writes from `id` can omit folders they do not know.
 	pub(super) fn legacy_layout_writer(&self, id: u64) -> bool {
-		self.clients
+		self
+			.clients
 			.get(&id)
 			.is_some_and(|client| client.conn.version < wire::SESSION_START_FOLDER_LEVEL)
 	}
@@ -1089,7 +1090,8 @@ impl Daemon {
 	/// the key's revision now ([`Daemon::revision_of`]).
 	pub(super) fn relay_layout(&mut self, by: u64, window: String, json: String) -> u64 {
 		let json = if self.legacy_layout_writer(by) {
-			self.windows
+			self
+				.windows
 				.layouts
 				.get(&window)
 				.and_then(|kept| restore_legacy_folders(kept, &json))

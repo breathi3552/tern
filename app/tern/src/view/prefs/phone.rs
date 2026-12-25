@@ -8,8 +8,8 @@
 //!   the key row and the input method there: a phone has no keys to bind.
 //! - **Feel** ([`feel`]): a switch flipped, a choice or a step taken tick
 //!   (selection); a stepper stopping at its bound is a rigid impact.
-//! - **Suggestions** for the text editors: [`suggest`] offers login shells
-//!   for Shell or local subfolders for the Global start folder.
+//! - **Suggestions** for the text editors: [`suggest`] offers login shells for
+//!   Shell or local subfolders for the Global start folder.
 //! - **The edge pull**, Back's twin ([`mount`]): on a pushed page a finger from
 //!   the left edge drags the page off to the right 1:1; past halfway (a light
 //!   impact) or flung it goes back, short of it it springs home.
