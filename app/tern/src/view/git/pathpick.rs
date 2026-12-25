@@ -40,7 +40,7 @@ use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag, ui};
 use tern_icons::Icon;
 
 use crate::{
-	browse::{RemoteChildren, Source, matching_children},
+	browse::{RemoteChildren, Source},
 	view::Tern,
 };
 
@@ -107,14 +107,19 @@ pub fn tilde(path: &Path, home: Option<&Path>) -> String {
 /// Splits typed `text` into the directory part (through the last `/`) and
 /// the name prefix after it; `""` and `"~"` list the home directory.
 pub fn split(text: &str) -> (String, String) {
+	let (dir, prefix) = split_prefix(text);
+	(dir.to_owned(), prefix.to_owned())
+}
+
+pub(in crate::view) fn split_prefix(text: &str) -> (&str, &str) {
 	let text = text.trim_start();
 	if text.is_empty() || text == "~" {
-		return (String::from("~/"), String::new());
+		return ("~/", "");
 	}
-	text.rfind('/').map_or_else(
-		|| (String::new(), text.to_owned()),
-		|at| (text[..=at].to_owned(), text[at + 1..].to_owned()),
-	)
+	match text.rfind('/') {
+		Some(at) => text.split_at(at + 1),
+		None => ("", text),
+	}
 }
 
 /// Whether `dir` holds a git repository.
@@ -236,7 +241,7 @@ pub struct Opts<'a> {
 
 /// Mounts a picker into `parent` and lists the initial completions.
 pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
-	mount_picker(app, parent, opts, None)
+	mount_picker(app, parent, opts, None, false)
 }
 
 /// Edit a named target's path expression, interpreted on its own host.
@@ -246,10 +251,16 @@ pub(in crate::view) fn mount_expression(
 	target: &str,
 	opts: &Opts<'_>,
 ) -> Picker {
-	mount_picker(app, parent, opts, Some(target))
+	mount_picker(app, parent, opts, Some(target), true)
 }
 
-fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, target: Option<&str>) -> Picker {
+fn mount_picker(
+	app: &mut Tern,
+	parent: NodeId,
+	opts: &Opts<'_>,
+	target: Option<&str>,
+	literal_remote: bool,
+) -> Picker {
 	let doc = &mut app.ui;
 	let root = doc.create(Tag::Div);
 	doc.append(parent, root);
@@ -287,7 +298,7 @@ fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, target: Option<
 		root,
 		kind: opts.kind,
 		source: opts.source.clone(),
-		literal_remote: target.is_some(),
+		literal_remote,
 		on_change: opts.on_change.clone(),
 		asked: Default::default(),
 		here: String::new(),
@@ -435,7 +446,13 @@ fn fill(doc: &mut Document, input: NodeId, picker: &mut Listing) {
 		} else {
 			dir_path.to_string_lossy()
 		};
-		picker.pending = Some(RemoteChildren::new(client, &path, &prefix, picker.kind == Kind::Dir));
+		RemoteChildren::request(
+			&mut picker.pending,
+			client,
+			&path,
+			&prefix,
+			picker.kind == Kind::Dir,
+		);
 		return;
 	}
 	#[cfg(native)]
@@ -528,28 +545,28 @@ pub(in crate::view) fn poll_picker(doc: &mut Document, Picker { input }: Picker)
 	else {
 		return;
 	};
-	if !pending.drain() {
+	let Some(listing) = pending.drain() else {
 		return;
-	}
+	};
 	let mut picker = doc.take_state::<Listing>(input).expect("pending picker");
 	let pending = picker.pending.take().expect("pending listing");
-	let mut entries: Vec<_> =
-		matching_children(&pending.entries, &picker.asked.1, picker.kind == Kind::Dir)
-			.map(|e| Entry { name: e.name().to_owned(), dir: e.dir, repo: false })
-			.collect();
+	let mut entries: Vec<_> = pending
+		.matching(&picker.asked.1, picker.kind == Kind::Dir)
+		.map(|e| Entry { name: e.name().to_owned(), dir: e.dir, repo: false })
+		.collect();
 	entries.sort_by(|a, b| {
 		b.dir
 			.cmp(&a.dir)
 			.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
 	});
 	entries.truncate(LIMIT);
-	let root = pending.listing.root();
+	let root = listing.root();
 	let missing_root = root.is_none();
 	let here = root.unwrap_or_else(|| {
 		let (dir, _) = split(doc.input_value(input));
 		expand(&dir, Some(Path::new("~"))).display().to_string()
 	});
-	let missing = pending.listing.error().map(|error| {
+	let missing = listing.error().map(|error| {
 		if picker.literal_remote {
 			if missing_root {
 				return tr!("cli.session_hosts.the_host_is_not_connected").into_owned();

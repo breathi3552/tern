@@ -11,37 +11,16 @@ use super::{
 	phone_sheet::{self, Dismiss, Parts, Spec},
 	services::{Capability, after_views},
 };
-use crate::browse::{Entry, RemoteChildren, matching_children};
+use crate::browse::RemoteChildren;
 
 const FOLDERS: usize = 8;
 
 struct Editor {
 	target:      Target,
-	folders:     Option<RemoteFolders>,
+	folders:     Option<RemoteChildren>,
 	input:       NodeId,
 	suggestions: NodeId,
 	done:        NodeId,
-}
-
-/// One remote directory, reusable as the name prefix changes.
-struct RemoteFolders {
-	dir:     String,
-	hidden:  bool,
-	listing: Option<RemoteChildren>,
-	entries: Vec<Entry>,
-}
-
-impl RemoteFolders {
-	fn matches(&self, dir: &str, leaf: &str) -> bool {
-		self.dir == dir && self.hidden == crate::browse::shows_hidden_children(leaf)
-	}
-
-	fn suggestions(&self, leaf: &str) -> Vec<String> {
-		matching_children(&self.entries, leaf, true)
-			.take(FOLDERS)
-			.map(|entry| format!("{}{}", self.dir, entry.name()))
-			.collect()
-	}
 }
 
 #[derive(Clone)]
@@ -167,14 +146,9 @@ fn draft_changed(app: &mut Tern, node: NodeId) {
 	refresh_suggestions(app, node);
 }
 
-/// Split the protocol spelling, not the client's filesystem path.
-fn remote_prefix(value: &str) -> (&str, &str) {
-	let value = value.trim();
-	match value.rfind('/') {
-		Some(at) => value.split_at(at + 1),
-		None if value == "~" => ("~/", ""),
-		None => ("~/", value),
-	}
+fn folder_prefix(value: &str) -> (&str, &str) {
+	let (dir, leaf) = super::git::pathpick::split_prefix(value.trim());
+	(if dir.is_empty() { "~/" } else { dir }, leaf)
 }
 
 fn refresh_suggestions(app: &mut Tern, node: NodeId) {
@@ -188,25 +162,9 @@ fn refresh_suggestions(app: &mut Tern, node: NodeId) {
 	let paths = match editor.target.client() {
 		None => super::prefs::suggest_folder(value),
 		Some(client) => {
-			let (dir, leaf) = remote_prefix(value);
-			if let Some(folders) = &editor.folders
-				&& folders.matches(dir, leaf)
-			{
-				if folders.listing.is_some() {
-					app.ui.set_state(node, editor);
-					return;
-				}
-				folders.suggestions(leaf)
-			} else {
-				let hidden = crate::browse::shows_hidden_children(leaf);
-				editor.folders = Some(RemoteFolders {
-					dir: dir.to_owned(),
-					hidden,
-					listing: Some(RemoteChildren::new(client, dir, leaf, true)),
-					entries: Vec::new(),
-				});
-				Vec::new()
-			}
+			let (dir, leaf) = folder_prefix(value);
+			RemoteChildren::request(&mut editor.folders, client, dir, leaf, true)
+				.folders(leaf, FOLDERS)
 		},
 	};
 	show_suggestions(&mut app.ui, editor.suggestions, &paths, None);
@@ -358,17 +316,14 @@ fn poll_suggestions(doc: &mut Document, editor: &mut Editor) {
 	let Some(folders) = &mut editor.folders else {
 		return;
 	};
-	if !folders.listing.as_mut().is_some_and(RemoteChildren::drain) {
+	let Some(listing) = folders.drain() else {
 		return;
-	}
-	let listing = folders.listing.take().expect("finished listing");
-	let failed = listing.listing.error().is_some();
-	folders.entries = listing.entries;
-	let (dir, leaf) = remote_prefix(doc.input_value(editor.input));
-	if failed {
+	};
+	if listing.error().is_some() {
 		editor.folders = None;
 		show_suggestions(doc, editor.suggestions, &[], Some(Notice::ListingFailed));
-	} else if folders.matches(dir, leaf) {
-		show_suggestions(doc, editor.suggestions, &folders.suggestions(leaf), None);
+	} else {
+		let (_, leaf) = folder_prefix(doc.input_value(editor.input));
+		show_suggestions(doc, editor.suggestions, &folders.folders(leaf, FOLDERS), None);
 	}
 }
