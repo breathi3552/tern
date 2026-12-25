@@ -696,17 +696,13 @@ fn phone_remote_session_folder_edits_and_launches_on_the_target_host() {
 		// The incoming listing changes the sheet's height and moves Done.
 		run(session, "wait 500");
 		tap_phone(session, PHONE_FOLDER_DONE, Some(label));
-		// The host replies asynchronously and the sheet closes on a frame.
-		for _ in 0..20 {
-			if !tern::view::phone_sheet::is_open(session.app()) {
-				break;
-			}
-			run(session, "wait 50");
-		}
-		let app = session.app();
-		if tern::view::phone_sheet::is_open(app) {
-			let sheet = app.ui.query_all("#tn-ph-session-folder").unwrap()[0];
-			panic!("{label} left the editor open: {}", app.ui.text_content(sheet));
+		// The sheet closes on the daemon's acknowledgment. Pump actual wakes
+		// until then, independent of how fast virtual animation frames render.
+		let deadline = std::time::Instant::now() + <Tern as stencil_harness::Harness>::TIMEOUT;
+		while tern::view::phone_sheet::is_open(session.app()) {
+			assert!(std::time::Instant::now() < deadline, "{label} left the editor open");
+			session.idle();
+			std::thread::sleep(std::time::Duration::from_millis(10));
 		}
 		expect_foreground(session);
 	};
