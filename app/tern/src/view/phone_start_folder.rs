@@ -11,18 +11,13 @@ use super::{
 	phone_sheet::{self, Dismiss, Parts, Spec},
 	services::{Capability, after_views},
 };
-use crate::{
-	browse::{Entry, Source},
-	daemon::client::{Depth, Listing},
-	session::hosts::HostId,
-};
+use crate::browse::{Entry, RemoteChildren, Source, matching_children};
 
 const FOLDERS: usize = 8;
 
 struct Editor {
 	target:      Target,
 	source:      Source,
-	opened_host: HostId,
 	folders:     Option<RemoteFolders>,
 	pending:     Option<Save>,
 	input:       NodeId,
@@ -34,7 +29,7 @@ struct Editor {
 struct RemoteFolders {
 	dir:     String,
 	hidden:  bool,
-	listing: Option<Listing>,
+	listing: Option<RemoteChildren>,
 	entries: Vec<Entry>,
 }
 
@@ -44,11 +39,7 @@ impl RemoteFolders {
 	}
 
 	fn suggestions(&self, leaf: &str) -> Vec<String> {
-		let prefix = leaf.to_lowercase();
-		self
-			.entries
-			.iter()
-			.filter(|entry| entry.name().to_lowercase().starts_with(&prefix))
+		matching_children(&self.entries, leaf, true)
 			.take(FOLDERS)
 			.map(|entry| format!("{}{}", self.dir, entry.name()))
 			.collect()
@@ -132,7 +123,6 @@ fn mount(
 	ui.set_state(editor, Editor {
 		target,
 		source,
-		opened_host: app.session.current_host(),
 		folders: None,
 		pending: None,
 		input,
@@ -180,9 +170,8 @@ fn set_draft(doc: &mut Document, input: NodeId, value: &str) {
 
 fn draft_changed(app: &mut Tern, node: NodeId) {
 	if let Some(editor) = app.ui.state_mut::<Editor>(node)
-		&& matches!(editor.pending, Some(Save::Validating { .. }))
+		&& Save::cancel_validation(&mut editor.pending)
 	{
-		editor.pending = None;
 		let done = editor.done;
 		app.ui.remove_attr(done, "disabled");
 	}
@@ -224,7 +213,7 @@ fn refresh_suggestions(app: &mut Tern, node: NodeId) {
 				editor.folders = Some(RemoteFolders {
 					dir: dir.to_owned(),
 					hidden,
-					listing: Some(client.list_dir(dir, Depth::Children { hidden }, true)),
+					listing: Some(RemoteChildren::new(client, dir, leaf, true)),
 					entries: Vec::new(),
 				});
 				Vec::new()
@@ -285,7 +274,7 @@ fn check_target(app: &mut Tern, node: NodeId) -> bool {
 	let Some(editor) = app.ui.state::<Editor>(node) else {
 		return false;
 	};
-	let switched = editor.opened_host != app.session.current_host();
+	let switched = editor.target.host_switched(app);
 	let result = match editor.source {
 		Source::Local => Ok(()),
 		Source::Remote(_) => editor.target.check(app),
@@ -327,7 +316,7 @@ fn save(app: &mut Tern, node: NodeId) {
 	if app
 		.ui
 		.state::<Editor>(node)
-		.is_some_and(|editor| editor.opened_host != app.session.current_host())
+		.is_some_and(|editor| editor.target.host_switched(app))
 	{
 		check_target(app, node);
 		return;
@@ -367,14 +356,8 @@ fn poll(app: &mut Tern) {
 	};
 	if let Some(pending) = &editor.pending {
 		let same_draft = app.ui.input_value(editor.input) == pending.value();
-		let result = if !same_draft && matches!(pending, Save::Validating { .. }) {
-			editor.pending = None;
-			Ok(false)
-		} else {
-			editor.target.poll(app, &mut editor.pending)
-		};
-		match result {
-			Ok(true) if same_draft => {
+		match editor.target.poll(app, &mut editor.pending, same_draft) {
+			Ok(true) => {
 				phone_sheet::close(app);
 				return;
 			},
@@ -396,16 +379,15 @@ fn poll_suggestions(doc: &mut Document, editor: &mut Editor) {
 	let Some(folders) = &mut editor.folders else {
 		return;
 	};
-	let Some(listing) = &folders.listing else {
+	let Some(listing) = &mut folders.listing else {
 		return;
 	};
-	let (entries, done) = listing.drain();
-	folders.entries.extend(entries);
-	if !done {
+	if !listing.drain() {
 		return;
 	}
-	let failed = listing.error().is_some();
-	folders.listing = None;
+	let listing = folders.listing.take().expect("finished listing");
+	let failed = listing.listing.error().is_some();
+	folders.entries = listing.entries;
 	let (dir, leaf) = remote_prefix(doc.input_value(editor.input));
 	if folders.matches(dir, leaf) {
 		let paths = if failed {

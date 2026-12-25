@@ -57,6 +57,41 @@ impl Entry {
 	}
 }
 
+/// A streamed listing for path completion, buffered until the host finishes.
+pub(crate) struct RemoteChildren {
+	pub(crate) listing: crate::daemon::client::Listing,
+	pub(crate) entries: Vec<Entry>,
+}
+
+impl RemoteChildren {
+	pub(crate) fn new(
+		client: &crate::daemon::client::Client,
+		dir: &str,
+		prefix: &str,
+		dirs_only: bool,
+	) -> Self {
+		let depth = crate::daemon::client::Depth::Children { hidden: prefix.starts_with('.') };
+		Self { listing: client.list_dir(dir, depth, dirs_only), entries: Vec::new() }
+	}
+
+	pub(crate) fn drain(&mut self) -> bool {
+		let (entries, done) = self.listing.drain();
+		self.entries.extend(entries);
+		done
+	}
+}
+
+pub(crate) fn matching_children<'a>(
+	entries: &'a [Entry],
+	prefix: &str,
+	dirs_only: bool,
+) -> impl Iterator<Item = &'a Entry> {
+	let prefix = prefix.to_lowercase();
+	entries.iter().filter(move |entry| {
+		(entry.dir || !dirs_only) && entry.name().to_lowercase().starts_with(&prefix)
+	})
+}
+
 /// Sorts `entries` into Files' order ([`stencil_files::sort::order`]:
 /// directories first, then names naturally, case-insensitively); listings
 /// arriving in pieces are re-sorted with it.
