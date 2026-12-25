@@ -3669,6 +3669,65 @@ fn run_until(
 	panic!("timed out; heard {seen:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn session_start_folder_spawns_in_the_literal_host_directory() {
+	let run = tempfile::tempdir().expect("run dir");
+	let literal = run.path().join(r"project space\a");
+	let nested = run.path().join("project space/a");
+	let file = run.path().join("not a folder");
+	let missing = run.path().join("deleted");
+	std::fs::create_dir(&literal).expect("literal POSIX name");
+	std::fs::create_dir_all(&nested).expect("nested alternative");
+	std::fs::write(&file, "").expect("regular file");
+	let (wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+	let window = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}));
+	heard(&window);
+	let home = crate::session::home_dir();
+	for (pane, cwd, expected) in [
+		(5, Spawn::session_folder_cwd(literal.to_str().unwrap()), &literal),
+		(6, nested.to_str().unwrap().to_owned(), &nested),
+		(7, Spawn::session_folder_cwd(file.to_str().unwrap()), &home),
+		(8, Spawn::session_folder_cwd(missing.to_str().unwrap()), &home),
+		(9, Spawn::session_folder_cwd("~"), &home),
+	] {
+		let output = run.path().join(pane.to_string());
+		daemon.note(Note::Request(1, Request::Spawn(Spawn {
+			pane,
+			cwd,
+			program: String::from("/bin/sh"),
+			args: vec![
+				String::from("-c"),
+				String::from("pwd -P > \"$1\""),
+				String::from("sh"),
+				output.to_str().unwrap().to_owned(),
+			],
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+			reopens: None,
+		})));
+		run_until(&mut daemon, &wakeup, &[&window], |daemon, _| {
+			daemon.panes.get(&pane).is_some_and(|pane| pane.exited.is_some())
+		});
+		let cwd = std::fs::read_to_string(output).expect("working directory the program observed");
+		assert_eq!(Path::new(cwd.trim_end_matches('\n')), expected.canonicalize().unwrap());
+	}
+}
+
 /// A spawn of a running pane's id (a window that took the running pane
 /// for one never started) fails and leaves its program running, still
 /// reading its input; once killed, the id starts a fresh program.

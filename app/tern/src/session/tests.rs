@@ -452,14 +452,27 @@ fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 	client.pretend_level(SESSION_START_FOLDER_LEVEL);
 	let raw = r"/srv/one\two";
 	assert!(s.set_session_start_folder(space, raw));
+	for launch in [Session::new_tab, Session::new_tab_terminal] {
+		sent.lock().clear();
+		launch(&mut s);
+		assert!(
+			sent.lock().iter().any(|request| {
+				matches!(request, Request::Spawn(spawn) if spawn.session_folder() == Some(raw))
+			}),
+			"the daemon receives the same expression it validated"
+		);
+	}
+
+	// The identical spelling can also come from a PathBuf built on the
+	// client, as Git's subdirectory launch does.
 	sent.lock().clear();
-	s.new_tab();
+	s.new_tab_with(Launch { cwd: Some(PathBuf::from(raw)), ..Launch::default() });
+	let expected = if cfg!(windows) { "/srv/one/two" } else { raw };
 	assert!(
-		sent
-			.lock()
-			.iter()
-			.any(|request| matches!(request, Request::Spawn(spawn) if spawn.cwd == raw)),
-		"the daemon receives the same path it validated"
+		sent.lock().iter().any(
+			|request| matches!(request, Request::Spawn(spawn) if spawn.cwd == expected)
+		),
+		"an explicit launch follows the ordinary cwd protocol, even when it equals the override"
 	);
 
 	assert!(s.set_session_start_folder(space, "~"));

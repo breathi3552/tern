@@ -4220,15 +4220,15 @@ impl Daemon {
 			(spawn.program.clone(), spawn.args.clone())
 		};
 		let sandbox = crate::limits::confine(spawn.limits.as_ref(), &self.socket.to_string_lossy())?;
-		// A window cannot know a remote home: a bare `~` (a window's
-		// "nothing to inherit" on another machine) is this machine's start
-		// folder, `~/…` expands here, and a directory that is gone starts
-		// the program at home.
-		let mut cwd = if spawn.cwd == "~" {
-			settings.start_folder_dir()
-		} else {
-			spawn_cwd(&spawn.cwd)
-		};
+		// Bare `~` is the daemon's global start folder for ordinary programs.
+		// A Session expression instead interprets `~` as the user's home.
+		let mut cwd = spawn_cwd(spawn, || {
+			if spawn.cwd == "~" {
+				settings.start_folder_dir()
+			} else {
+				expand_home(&spawn.cwd)
+			}
+		});
 		let mut env = vec![
 			(String::from(IDENTITY_ENV), identity.to_env()),
 			(String::from(PANE_ENV), spawn.pane.to_string()),
@@ -4325,14 +4325,17 @@ impl Daemon {
 	}
 }
 
-/// Resolves an explicitly requested working directory on the daemon's
-/// machine. A directory removed since it was chosen does not stop a launch.
-fn spawn_cwd(path: &str) -> PathBuf {
-	let dir = expand_home(path);
+/// Expands a Session's expression on its host. Ordinary terminal and
+/// plugin launches each retain their original path and fallback rules.
+fn spawn_cwd(spawn: &Spawn, ordinary: impl FnOnce() -> PathBuf) -> PathBuf {
+	let session_folder = spawn.session_folder();
+	let dir = session_folder.map_or_else(ordinary, expand_home);
 	if dir.is_dir() {
 		return dir;
 	}
-	tracing::warn!(cwd = path, "the working directory is not a folder: starting at home");
+	if let Some(cwd) = session_folder {
+		tracing::warn!(cwd, "the Session Start folder is not a directory: starting at home");
+	}
 	crate::session::home_dir()
 }
 

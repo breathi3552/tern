@@ -159,6 +159,21 @@ impl NewTabDir<'_> {
 	}
 }
 
+/// The path to show in a new pane, with its interpretation still intact.
+enum LaunchDir {
+	Path(PathBuf),
+	RemoteSessionFolder(PathBuf),
+}
+
+impl LaunchDir {
+	fn into_parts(self) -> (PathBuf, bool) {
+		match self {
+			Self::Path(path) => (path, false),
+			Self::RemoteSessionFolder(path) => (path, true),
+		}
+	}
+}
+
 /// Everything Tern shows.
 pub struct Session {
 	/// Named sessions, in the order the switcher lists them (never empty).
@@ -1548,12 +1563,23 @@ impl Session {
 	/// shell or agent block, or a chooser asking which block to open
 	/// ([`chooser`]).
 	fn add_new_block(&mut self, host: hosts::HostId, cwd: PathBuf, into: Option<usize>) -> u64 {
+		self.add_new_block_in(host, LaunchDir::Path(cwd), into)
+	}
+
+	fn add_new_block_in(&mut self, host: hosts::HostId, cwd: LaunchDir, into: Option<usize>) -> u64 {
 		match self.settings.new_blocks.kind() {
 			Some(kind) => {
 				let command = self.command(kind);
-				self.add_block_on(host, cwd, command, into)
+				self.add_pane_in(host, cwd, command, None, into)
 			},
-			None => self.add_chooser(host, cwd),
+			None => {
+				let (path, session_folder) = cwd.into_parts();
+				let id = self.add_chooser(host, path);
+				if session_folder && let Some(pane) = self.pane_mut(id) {
+					pane.session_start_folder = true;
+				}
+				id
+			},
 		}
 	}
 
@@ -1581,9 +1607,21 @@ impl Session {
 		plugin: Option<PluginPane>,
 		into: Option<usize>,
 	) -> u64 {
+		self.add_pane_in(host, LaunchDir::Path(cwd), command, plugin, into)
+	}
+
+	fn add_pane_in(
+		&mut self,
+		host: hosts::HostId,
+		cwd: LaunchDir,
+		command: Option<String>,
+		plugin: Option<PluginPane>,
+		into: Option<usize>,
+	) -> u64 {
+		let (cwd, session_start_folder) = cwd.into_parts();
 		let id = self.id_on(host);
 		tracing::debug!(id, host, path = %cwd.display(), "pane created");
-		self.push_pane(Pane { plugin, ..Pane::new(id, cwd, command) });
+		self.push_pane(Pane { plugin, session_start_folder, ..Pane::new(id, cwd, command) });
 		if self.wakes.ready {
 			let limits = into.and_then(|at| self.tab_limits(at));
 			self.start_in(id, limits, false);
@@ -1707,6 +1745,13 @@ impl Session {
 			});
 			return;
 		}
+		if pane.session_start_folder
+			&& let Some(daemon) = daemon
+			&& daemon.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL
+		{
+			pane.error = Some(stencil_i18n::tr!("core.menus.session_start_folder_unsupported"));
+			return;
+		}
 		// The daemon (local or remote) already validates the directory and
 		// falls back to its home, for plugin blocks as well as programs.
 		let cwd = if daemon.is_some() || !here || pane.dir.path.is_dir() {
@@ -1727,13 +1772,10 @@ impl Session {
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
-				// A remote working directory is already spelled by its host.
-				// On POSIX a literal backslash is part of a name, even when
-				// the client that validated the path runs on Windows.
-				cwd: if here {
-					stencil_files::proto::path_string(&cwd)
+				cwd: if std::mem::take(&mut pane.session_start_folder) {
+					crate::daemon::wire::Spawn::session_folder_cwd(&cwd.to_string_lossy())
 				} else {
-					cwd.to_string_lossy().into_owned()
+					stencil_files::proto::path_string(&cwd)
 				},
 				program,
 				args,
@@ -1952,13 +1994,21 @@ impl Session {
 	/// focused pane's directory, or the session's Start folder.
 	pub fn new_tab(&mut self) {
 		if let Some(cwd) = self.new_tab_start_dir() {
-			self.new_tab_in(cwd);
+			let pane = self.add_new_block_in(hosts::host_of(self.space), cwd, None);
+			self.place_tab(self.space, pane);
 		}
 	}
 
-	/// The new-tab policy also applies when the phone explicitly opens a
-	/// terminal instead of the configured block type.
-	pub(crate) fn new_tab_start_dir(&mut self) -> Option<PathBuf> {
+	/// Opens an ordinary New Tab as a shell, regardless of the configured
+	/// block type. Used by the phone's Terminal tile.
+	pub(crate) fn new_tab_terminal(&mut self) {
+		if let Some(cwd) = self.new_tab_start_dir() {
+			let pane = self.add_pane_in(hosts::host_of(self.space), cwd, None, None, None);
+			self.place_tab(self.space, pane);
+		}
+	}
+
+	fn new_tab_start_dir(&mut self) -> Option<LaunchDir> {
 		let source = self.tab_dir_source();
 		let cwd = if let NewTabDir::StartFolder(host) = source
 			&& hosts::host_of(self.space) == host
@@ -1984,15 +2034,12 @@ impl Session {
 					});
 					return None;
 				}
-				// Only bare `~` sent to a remote daemon means its global
-				// start folder. `~/` explicitly asks for its user's home.
-				let path = path.trim();
-				PathBuf::from(if path == "~" { "~/" } else { path })
+				return Some(LaunchDir::RemoteSessionFolder(PathBuf::from(path.trim())));
 			}
 		} else {
 			source.resolve(self)
 		};
-		Some(self.worktree_tab_dir(cwd))
+		Some(LaunchDir::Path(self.worktree_tab_dir(cwd)))
 	}
 
 	/// Where a tab starts before resolving any Start folder.
@@ -2436,13 +2483,25 @@ impl Session {
 		}
 	}
 
+	/// A block the user chooses for a New Tab inherits the chooser's
+	/// Session expression. Ordinary implicit launches still use start_dir.
+	fn implicit_launch_dir(&self) -> LaunchDir {
+		if let Some(pane) = self.focused()
+			&& self.nav.choosing == Some(pane.id)
+			&& pane.session_start_folder
+		{
+			return LaunchDir::RemoteSessionFolder(pane.dir.path.clone());
+		}
+		LaunchDir::Path(self.start_dir())
+	}
+
 	/// Opens a `kind` block beside the focused pane, in its directory (no
 	/// tab open: a tab of its own), whatever [`Settings::new_blocks`] says;
 	/// an agent block goes where agent blocks go ([`Self::open_agent`]).
 	/// The new block takes focus.
 	pub fn new_block(&mut self, kind: BlockKind) {
 		let command = self.command(kind);
-		let cwd = self.start_dir();
+		let cwd = self.implicit_launch_dir();
 		match kind {
 			BlockKind::Shell => self.open_block(cwd, command, AgentPlacement::Split),
 			BlockKind::Agent => self.open_agent(cwd, command, None),
@@ -2457,13 +2516,13 @@ impl Session {
 		command: String,
 		placement: Option<AgentPlacement>,
 	) -> u64 {
-		self.open_agent(cwd, Some(command), placement)
+		self.open_agent(LaunchDir::Path(cwd), Some(command), placement)
 	}
 
 	/// Opens an agent block running `command` (`tern acp <id>`) in the
 	/// focused pane's directory, where agent blocks go.
 	pub fn new_agent_block(&mut self, command: String) -> u64 {
-		self.open_agent(self.start_dir(), Some(command), None)
+		self.open_agent(self.implicit_launch_dir(), Some(command), None)
 	}
 
 	/// Opens an agent block where agent blocks go: on the plane, as a sheet
@@ -2473,7 +2532,7 @@ impl Session {
 	/// gets one, plane or not.
 	fn open_agent(
 		&mut self,
-		cwd: PathBuf,
+		cwd: LaunchDir,
 		command: Option<String>,
 		placement: Option<AgentPlacement>,
 	) -> u64 {
@@ -2483,7 +2542,7 @@ impl Session {
 			.and_then(|focus| self.workplane_of(focus));
 		match plane {
 			Some(plane) => self
-				.dispatch(plane, None, cwd, command)
+				.dispatch(plane, None, cwd.into_parts().0, command)
 				.expect("the focused Workplane is in a tab"),
 			None => self.open_block(cwd, command, placement.unwrap_or(self.settings.agent_placement)),
 		}
@@ -2494,7 +2553,7 @@ impl Session {
 	/// counts as no focus: a tab of its own.
 	fn open_block(
 		&mut self,
-		cwd: PathBuf,
+		cwd: LaunchDir,
 		command: Option<String>,
 		placement: AgentPlacement,
 	) -> u64 {
@@ -2507,7 +2566,7 @@ impl Session {
 				!matches!(placement, AgentPlacement::NewTab) && self.nav.landing != Landing::Tab
 			})
 			.map(|_| self.nav.active);
-		let pane = self.add_block(cwd, command, into);
+		let pane = self.add_pane_in(self.current_host(), cwd, command, None, into);
 		match placement {
 			AgentPlacement::NewTab if focus.is_some() => {
 				self.open_beside(None, pane);

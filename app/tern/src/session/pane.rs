@@ -166,6 +166,8 @@ pub struct Pane {
 	pub term:                 Option<Terminal>,
 	/// Where it works ([`WorkDir`]).
 	pub dir:                  WorkDir,
+	/// A pending launch uses the Session's path expression on its host.
+	pub(super) session_start_folder: bool,
 	/// The title the program set (OSC 0/2), empty when none. The running
 	/// command's first surface clears it: until then it is the shell's.
 	pub title:                String,
@@ -1155,6 +1157,7 @@ impl Pane {
 			},
 			term: None,
 			dir: WorkDir { path: cwd, host: None, reported: false },
+			session_start_folder: false,
 			title: String::new(),
 			surfaced: false,
 			exited: None,

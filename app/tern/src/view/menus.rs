@@ -1918,7 +1918,7 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		<div class="pop tn-rename tn-session-start-folder" role="dialog" aria-label={title.as_ref()}/>
 	);
 	ui.attach_component_sheets(pop, stencil_kit::POPUP_HOST, &[super::git::DIALOG]);
-	let picker = pathpick::mount(app, pop, &pathpick::Opts {
+	let picker = pathpick::mount_session_folder(app, pop, &pathpick::Opts {
 		value:       &value,
 		placeholder: &label,
 		caption:     Some(&name),
