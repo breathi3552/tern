@@ -1727,7 +1727,14 @@ impl Session {
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
-				cwd: stencil_files::proto::path_string(&cwd),
+				// A remote working directory is already spelled by its host.
+				// On POSIX a literal backslash is part of a name, even when
+				// the client that validated the path runs on Windows.
+				cwd: if here {
+					stencil_files::proto::path_string(&cwd)
+				} else {
+					cwd.to_string_lossy().into_owned()
+				},
 				program,
 				args,
 				cols,

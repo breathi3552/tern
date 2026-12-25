@@ -408,7 +408,7 @@ fn a_session_start_folder_resolves_at_launch_and_keeps_its_raw_value() {
 
 #[cfg(desktop)]
 #[test]
-fn an_older_remote_host_launches_unconfigured_tabs_but_refuses_session_start_folders() {
+fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 	use crate::daemon::{
 		client::{self, Welcome},
 		identity::Identity,
@@ -450,6 +450,18 @@ fn an_older_remote_host_launches_unconfigured_tabs_but_refuses_session_start_fol
 	assert!(!s.set_session_start_folder(space, "~"));
 
 	client.pretend_level(SESSION_START_FOLDER_LEVEL);
+	let raw = r"/srv/one\two";
+	assert!(s.set_session_start_folder(space, raw));
+	sent.lock().clear();
+	s.new_tab();
+	assert!(
+		sent
+			.lock()
+			.iter()
+			.any(|request| matches!(request, Request::Spawn(spawn) if spawn.cwd == raw)),
+		"the daemon receives the same path it validated"
+	);
+
 	assert!(s.set_session_start_folder(space, "~"));
 	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
 	sent.lock().clear();
