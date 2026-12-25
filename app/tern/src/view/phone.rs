@@ -1751,8 +1751,13 @@ fn show_tab(app: &mut Tern, index: usize) {
 
 /// Closes the drawer on a new tab in session `id`.
 fn new_tab_in(app: &mut Tern, id: u64) {
+	if app.session.space_of(id).is_none() {
+		return;
+	}
 	close(app);
-	app.session.switch_space(id);
+	if id != app.session.space {
+		app.session.switch_space(id);
+	}
 	Command::NewTab.run(app);
 }
 

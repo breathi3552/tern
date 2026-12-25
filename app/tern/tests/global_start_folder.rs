@@ -485,6 +485,10 @@ const PHONE_FOLDER_INPUT: &str = "#tn-ph-session-folder-input";
 const PHONE_FOLDER_DONE: &str = "#tn-ph-session-folder-done";
 const PHONE_FOLDER_SUGGESTION: &str = ".ph-session-folder-suggestion";
 
+const PHONE_NEW: &str = "#tn-ph-tools .ph-add";
+const PHONE_TERMINAL: &str = ".pn-new .ps-tile[data-key='terminal']";
+const PHONE_NEW_FOLDER: &str = ".pn-new .pn-dir";
+
 #[track_caller]
 fn tap_phone(session: &mut Session<Tern>, selector: &str, text: Option<&str>) {
 	// Drawer and sheet springs run on the harness clock. Tap as soon as the
@@ -563,6 +567,12 @@ fn phone_edits_a_background_sessions_start_folder_without_activating_it() {
 	prefs(&mut session);
 	choose_policy(&mut session, "Start folder");
 	run(&mut session, "prefs close");
+	tap_phone(&mut session, PHONE_NEW, None);
+	let shown = &session.app().ui;
+	let label = shown.query_all(".pn-new .pn-dl").unwrap()[0];
+	assert_eq!(shown.text_content(label), tern::session::display_path(&current));
+	tap_phone(&mut session, PHONE_TERMINAL, None);
+	expect_focused_dir(&mut session, &global);
 	run(&mut session, "session rename API");
 	let foreground = session.app().session.space;
 	let foreground_pane = session.app().session.focus_id();
@@ -622,11 +632,25 @@ fn phone_edits_a_background_sessions_start_folder_without_activating_it() {
 	assert_eq!(session.app().session.space, foreground);
 	tap_phone(&mut session, PHONE_FOLDER_DONE, Some("Terminer"));
 
-	// The top bar's Terminal tile should use the same override as the drawer.
+	// Choosing the displayed folder explicitly wins even when it is also
+	// the host default; neither that choice nor the session override applies
+	// to a split in the resulting tab.
 	run(&mut session, "session switch Website");
-	tap_phone(&mut session, "#tn-ph-tools .ph-add", None);
-	run(&mut session, "wait 500");
-	tap_phone(&mut session, ".pn-new .ps-tile[data-key='terminal']", None);
+	tap_phone(&mut session, PHONE_NEW, None);
+	tap_phone(&mut session, PHONE_NEW_FOLDER, None);
+	tap_phone(&mut session, ".pn-new .ps-row:has(.ps-val)", None);
+	tap_phone(&mut session, PHONE_TERMINAL, None);
+	expect_focused_dir(&mut session, &global);
+	let tabs = session.app().session.space_tabs(target).len();
+	tap_phone(&mut session, PHONE_NEW, None);
+	tap_phone(&mut session, ".pn-new .pn-place", None);
+	tap_phone(&mut session, PHONE_TERMINAL, None);
+	expect_focused_dir(&mut session, &global);
+	assert_eq!(session.app().session.space_tabs(target).len(), tabs);
+
+	// Reopening the sheet uses the override again, just like the drawer.
+	tap_phone(&mut session, PHONE_NEW, None);
+	tap_phone(&mut session, PHONE_TERMINAL, None);
 	expect_focused_dir(&mut session, &website);
 	run(&mut session, "session switch API");
 	tap_phone(&mut session, ".ph-menu", None);
@@ -787,4 +811,43 @@ fn phone_remote_session_folder_edits_and_launches_on_the_target_host() {
 	open_phone_folder(&mut session, SET_SESSION_FOLDER);
 	expect_phone_folder(&mut session, "");
 	expect_foreground(&mut session);
+}
+
+#[test]
+fn phone_new_tab_ignores_a_session_deleted_after_clicking() {
+	let root = tempfile::tempdir().expect("test folder");
+	let mut session = boot(root.path(), true);
+	let original = session.app().session.space;
+	for drawer in [true, false] {
+		let target = session.app().session.new_space(Some(String::from("Website")));
+		session.app().render();
+		let button = if drawer {
+			tap_phone(&mut session, ".ph-menu", None);
+			".dw-space.on .dw-sadd"
+		} else {
+			tap_phone(&mut session, PHONE_NEW, None);
+			PHONE_TERMINAL
+		};
+		run(&mut session, "wait 500");
+		let app = session.app();
+		let button = app.ui.query_all(button).unwrap()[0];
+		// Queue the real action, then remove its target before it is handled.
+		assert!(app.ui.click(button));
+		app.session.switch_space(original);
+		app.session.close_space(target);
+		let replacement = app.session.new_space(Some(String::from("Website")));
+		run(&mut session, "wait 1");
+		assert_eq!(session.app().session.space, replacement);
+		assert_eq!(session.app().session.space_tabs(replacement).len(), 1);
+		if drawer {
+			tap_phone(&mut session, ".dw-space.on .dw-sadd", None);
+		} else {
+			tap_phone(&mut session, PHONE_NEW, None);
+			tap_phone(&mut session, PHONE_TERMINAL, None);
+		}
+		assert_eq!(session.app().session.space_tabs(replacement).len(), 2);
+		session.app().session.switch_space(original);
+		session.app().session.close_space(replacement);
+		session.app().render();
+	}
 }

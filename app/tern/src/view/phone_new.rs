@@ -1,6 +1,6 @@
 //! New, on the phone (`+` in the top bar).
 //!
-//! One sheet for creating every kind of block. Its scope bar chooses where the
+//! One sheet for creating every kind of block. Its scope bar says where the
 //! block starts (the folder pill, which pushes a folder picker inside the
 //! sheet) and where it lands (one toggle, New tab or In tab: a tab of its own,
 //! or a pane added to this tab, which is Split on a phone). Six tiles create
@@ -82,24 +82,15 @@ fn show(app: &mut Tern, in_tab: bool) {
 	);
 }
 
-/// A selected folder or, for a split, the directory it inherits. New tab
-/// tiles can have different defaults, so show no implied path for them.
-fn folder(app: &Tern) -> Option<PathBuf> {
-	let new = &app.phone_ui.bar.new;
-	new.dir
-		.clone()
-		.or_else(|| new.in_tab.then(|| app.session.start_dir()))
-}
-
 /// Only the scope bar changes when a folder or landing place is chosen.
 fn scope_bar(app: &mut Tern) {
 	let page = app.phone_ui.bar.new.page;
 	let in_tab = app.phone_ui.bar.new.in_tab;
-	let dir = folder(app).as_deref().map(display_path);
-	let start_in = tr!("phone.new.start_in");
-	let dir_label = dir
-		.as_ref()
-		.map(|dir| tr!("phone.new.starts_in", dir = dir));
+	// Show the focused directory by default without making it an explicit choice.
+	let dir = app.phone_ui.bar.new.dir.as_deref().map_or_else(
+		|| display_path(&app.session.start_dir()),
+		display_path,
+	);
 	let ui = &mut app.ui;
 	let (new_tab, here) = (tr!("phone.new.new_tab"), tr!("phone.new.in_tab"));
 	let (now, next, place_icon) = if in_tab {
@@ -111,9 +102,9 @@ fn scope_bar(app: &mut Tern) {
 	ui!(retain ui, page =>
 		<div class="pn-bar">
 			<button class="pn-dir tp-press tp-btn" type="button" aria-haspopup="dialog"
-				aria-label={dir_label.as_deref().unwrap_or(start_in.as_ref())}
+				aria-label={tr!("phone.new.starts_in", dir = &dir)}
 				on:click={NewAction::PickFolder}>
-				<i:folder/><span class="pn-dl">{dir.as_deref().unwrap_or(start_in.as_ref())}</span><i:chev class="pn-chev"/>
+				<i:folder/><span class="pn-dl">{dir}</span><i:chev class="pn-chev"/>
 			</button>
 			<button class="pn-place tp-press tp-btn" type="button" title={place.as_str()}
 				aria-label={place.as_str()}
@@ -126,14 +117,15 @@ fn scope_bar(app: &mut Tern) {
 fn fill(app: &mut Tern) {
 	scope_bar(app);
 	let page = app.phone_ui.bar.new.page;
+	let space = app.session.space;
 	let git = git_line(app);
 	let agent = app.session.settings.agent_command.trim().to_owned();
 	let ui = &mut app.ui;
-	ui.on_action::<NewAction>(page, |doc, &action| {
+	ui.on_action::<NewAction>(page, move |doc, &action| {
 		super::defer(doc, move |app| match action {
 			NewAction::PickFolder => pick_folder(app),
 			NewAction::Place(in_tab) => choose_place(app, in_tab),
-			NewAction::Create(kind) => create(app, kind),
+			NewAction::Create(kind) => create(app, space, kind),
 		});
 		true
 	});
@@ -269,14 +261,15 @@ fn pick_folder(app: &mut Tern) {
 			dirs.push(pane.dir.path.clone());
 		}
 	}
-	let chosen = folder(app);
+	let chosen = app.phone_ui.bar.new.dir.as_deref().unwrap_or(&here);
+	let selected = dirs.iter().position(|dir| dir == chosen);
 	phone_sheet::push(app, tr!("phone.new.start_in"), move |app, page| {
 		let ui = &mut app.ui;
 		let group = phone_sheet::group(ui, page, &tr!("phone.new.folders"));
-		for dir in dirs {
+		for (index, dir) in dirs.into_iter().enumerate() {
 			let label = display_path(&dir);
 			let mut row = Row::new(label).icon(Icon::Folder);
-			if chosen.as_ref() == Some(&dir) {
+			if Some(index) == selected {
 				row = row.value("✓");
 			}
 			row.on_click(move |doc| {
@@ -294,7 +287,11 @@ fn pick_folder(app: &mut Tern) {
 }
 
 /// Creates `kind` where the choices say; the sheet drops first.
-fn create(app: &mut Tern, kind: Kind) {
+fn create(app: &mut Tern, space: u64, kind: Kind) {
+	if space != app.session.space {
+		phone_sheet::close(app);
+		return;
+	}
 	let in_tab = app.phone_ui.bar.new.in_tab;
 	let dir = app.phone_ui.bar.new.dir.take();
 	phone_sheet::close(app);
