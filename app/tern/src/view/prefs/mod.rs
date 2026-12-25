@@ -1051,6 +1051,10 @@ impl PrefsModel for TernPrefsModel {
 		phone::nav_group(doc, label, items);
 	}
 
+	fn suggest(&mut self, label: &str, value: &str) -> Vec<String> {
+		phone::suggest(label, value, self.remote_host.is_none())
+	}
+
 	fn feel(&mut self, doc: &mut Document, feel: kit::Feel) {
 		phone::feel(doc, feel);
 	}

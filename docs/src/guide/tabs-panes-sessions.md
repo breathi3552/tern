@@ -39,9 +39,11 @@ Settings › General › Tabs and splits sets what new tabs and splits start
 (a shell, an agent, or **Ask every time**). **New tabs start in** is a separate
 choice: **Current directory** inherits the focused pane's directory when
 available; **Start folder** uses the [session's start folder](#sessions)
-if set, otherwise the computer's **Global start folder**. Set the latter for
-the computer named under the field, or leave it empty to use its home folder.
-Splits always start in the directory of the block they split.
+if set, otherwise the computer's **Global start folder**. In the native
+desktop app, use that field to set the default for the computer named
+under it, or leave it empty to use its home folder. Mobile and web retain
+the **New tabs start in** choice. Splits always start in the directory of
+the block they split.
 
 With **Ask every time**, a new tab or split opens a block chooser where the
 block will stand: the terminal, the agent, the browser, note, database,

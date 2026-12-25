@@ -421,7 +421,7 @@ fn switcher_folder_actions_edit_the_selected_session_without_activating_it() {
 }
 
 #[test]
-fn phone_global_start_folder_suggestions_survive_a_language_change() {
+fn desktop_stacked_settings_keep_path_and_shell_suggestions_after_language_switch() {
 	let root = tempfile::tempdir().expect("test folders");
 	let current = root.path().join("current");
 	let first = root.path().join("start one");
@@ -551,7 +551,14 @@ fn phone_edits_a_background_sessions_start_folder_without_activating_it() {
 	let archive_path = path_text(&archive);
 	let global_path = path_text(&global);
 	let prefix = path_text(&root.path().join("website "));
-	let mut session = boot(&current, true);
+	let mut session = boot(&current, false);
+	prefs(&mut session);
+	click(&mut session, ".pp-field input", None);
+	run(&mut session, &format!("type {global_path:?}"));
+	run(&mut session, "wait 500");
+	run(&mut session, "prefs close");
+	run(&mut session, "size 390 844 1");
+	run(&mut session, "phone");
 	run(&mut session, "home-indicator 34");
 	prefs(&mut session);
 	choose_policy(&mut session, "Start folder");
@@ -628,12 +635,6 @@ fn phone_edits_a_background_sessions_start_folder_without_activating_it() {
 	assert_eq!(session.app().session.space, target);
 
 	run(&mut session, "locale en");
-	prefs(&mut session);
-	click(&mut session, ".pf-row[aria-label^='Global start folder']", None);
-	tap_phone(&mut session, ".pf-edit .pf-in", None);
-	run(&mut session, &format!("commit {global_path:?}"));
-	tap_phone(&mut session, ".pf-edit .pf-pick-s", Some(&global_path));
-	run(&mut session, "prefs close");
 	run(&mut session, "session switch API");
 
 	open_phone_folder(&mut session, SET_SESSION_FOLDER);
