@@ -303,9 +303,9 @@ pub(super) fn shows_remote(layout: &str) -> bool {
 
 /// Whether structure `layout` holds sessions its user kept without any
 /// block in them (`crate::session::attach::SavedSpace`): more than one
-/// (Close empty sessions is off), or one that is locked or has a note. A
-/// window that closed its last block keeps one empty session and none of
-/// that.
+/// (Close empty sessions is off), or one that is locked, has a note, or
+/// has its own Start folder. A window that closed its last block with
+/// none of these keeps just a default empty session.
 pub(super) fn keeps_sessions(layout: &str) -> bool {
 	let Ok(value) = serde_json::from_str::<serde_json::Value>(layout) else {
 		return false;
@@ -317,6 +317,10 @@ pub(super) fn keeps_sessions(layout: &str) -> bool {
 		|| spaces.iter().any(|space| {
 			space.get("locked").and_then(serde_json::Value::as_bool) == Some(true)
 				|| space.get("note").is_some_and(|note| !note.is_null())
+				|| space
+					.get("start_folder")
+					.and_then(serde_json::Value::as_str)
+					.is_some_and(|folder| !folder.trim().is_empty())
 		})
 }
 

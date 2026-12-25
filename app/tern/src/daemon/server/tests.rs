@@ -1331,6 +1331,13 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 		fresh,
 		every: false,
 	};
+	let inspect_layout = |daemon: &mut Daemon, replies: &Frames| {
+		daemon.note(Note::Request(1, Request::Inspect { id: 1 }));
+		match heard(replies).as_slice() {
+			[Reply::Inspect { inspect, .. }] => inspect.layout.clone(),
+			other => panic!("no inspect reply: {other:?}"),
+		}
+	};
 	let dir = tempfile::tempdir().expect("state directory");
 	let socket = dir.path().join("daemon.sock");
 	let path = dir.path().join("daemon.state");
@@ -1339,15 +1346,23 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 	let window = join(&mut daemon, 1);
 	daemon.note(Note::Request(1, hello("2", false)));
 	heard(&window);
-	// Every block closed, the sessions its user kept (Close empty sessions
-	// off, or locked) stay until closed.
+	let legacy = r#"{"panes":[],"spaces":[{"id":2,"name":"ledger"}]}"#;
+	let unset = r#"{"panes":[],"spaces":[{"id":2,"name":"ledger","start_folder":null}]}"#;
+	for layout in [legacy, unset] {
+		daemon.note(Note::Request(1, Request::Layout(layout.to_owned())));
+		assert_eq!(inspect_layout(&mut daemon, &window), None, "{layout}");
+	}
+	// Multiple sessions, a lock, or a Start folder override can each keep
+	// a numbered window after its last block closes.
 	let several = r#"{"panes":[],"spaces":[{"id":1,"name":"main"},{"id":2,"name":"ledger"}]}"#;
-	daemon.note(Note::Request(1, Request::Layout(several.to_owned())));
-	assert_eq!(daemon.windows.layouts.get("2").map(String::as_str), Some(several));
-	let locked = r#"{"panes":[],"spaces":[
-		{"id":2,"name":"ledger","locked":true,"start_folder":"~/work projects/ledger"}
+	let locked = r#"{"panes":[],"spaces":[{"id":2,"name":"ledger","locked":true}]}"#;
+	let configured = r#"{"panes":[],"spaces":[
+		{"id":2,"name":"ledger","start_folder":"~/work projects/ledger"}
 	]}"#;
-	daemon.note(Note::Request(1, Request::Layout(locked.to_owned())));
+	for layout in [several, locked, configured] {
+		daemon.note(Note::Request(1, Request::Layout(layout.to_owned())));
+		assert_eq!(inspect_layout(&mut daemon, &window).as_deref(), Some(layout));
+	}
 	// Its window quits; the daemon idles out saving what it keeps, and the
 	// next one gives it to the next launch.
 	daemon.note(Note::Gone(1));
@@ -1379,15 +1394,11 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 	let [space] = layout.spaces.as_slice() else {
 		panic!("the retained session should reopen by itself");
 	};
-	assert_eq!((space.id, space.name.as_str(), space.locked), (2, "ledger", true));
+	assert_eq!((space.id, space.name.as_str(), space.locked), (2, "ledger", false));
 	assert_eq!(space.start_folder.as_deref(), Some("~/work projects/ledger"));
-	// One empty session nobody locked is a window whose blocks are all
-	// closed: it goes.
-	next.note(Note::Request(
-		1,
-		Request::Layout(String::from(r#"{"panes":[],"spaces":[{"id":2,"name":"ledger"}]}"#)),
-	));
-	assert!(!next.windows.layouts.contains_key("2"));
+	// Clearing the override omits the field, like an old layout.
+	next.note(Note::Request(1, Request::Layout(legacy.to_owned())));
+	assert_eq!(inspect_layout(&mut next, &launch), None);
 }
 
 #[cfg(unix)]
