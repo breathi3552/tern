@@ -324,6 +324,46 @@ pub(super) fn keeps_sessions(layout: &str) -> bool {
 		})
 }
 
+/// Older windows rewrite an opaque layout and drop fields they don't read.
+/// Keep only the folders of sessions still present under the same id and
+/// key, without interpreting (and possibly dropping) unrelated layout data.
+fn restore_legacy_folders(kept: &str, incoming: &str) -> Option<String> {
+	use serde_json::Value;
+
+	if !kept.contains("\"start_folder\"") {
+		return None;
+	}
+	let kept: Value = serde_json::from_str(kept).ok()?;
+	let identity = |space: &Value| -> Option<u64> { space.get("id")?.as_u64() };
+	let folders: HashMap<_, _> = kept
+		.get("spaces")?
+		.as_array()?
+		.iter()
+		.filter_map(|space| {
+			let key = space.get("key")?.as_str().filter(|key| !key.is_empty())?;
+			let folder = space.get("start_folder")?.as_str()?;
+			Some(((identity(space)?, key), folder))
+		})
+		.collect();
+	if folders.is_empty() {
+		return None;
+	}
+	let mut layout: Value = serde_json::from_str(incoming).ok()?;
+	let mut changed = false;
+	for space in layout.get_mut("spaces")?.as_array_mut()? {
+		let folder = identity(space)
+			.zip(space.get("key").and_then(Value::as_str))
+			.and_then(|id| folders.get(&id));
+		if let Some(&folder) = folder
+			&& space.get("start_folder").and_then(Value::as_str) != Some(folder)
+		{
+			space["start_folder"] = Value::String(folder.to_owned());
+			changed = true;
+		}
+	}
+	changed.then(|| layout.to_string())
+}
+
 /// The first window's structure `layout` with `"windows"`: the keys of
 /// the other windows whose structures no window shows, for it to open
 /// (`crate::session::attach::Structure::windows`). Without any, or when
@@ -1036,11 +1076,27 @@ impl Daemon {
 		}
 	}
 
+	/// Whether layout writes from `id` can omit folders they do not know.
+	pub(super) fn legacy_layout_writer(&self, id: u64) -> bool {
+		self.clients
+			.get(&id)
+			.is_some_and(|client| client.conn.version < wire::SESSION_START_FOLDER_LEVEL)
+	}
+
 	/// Adopts structure `json` client `by` made for window key `window`, as
 	/// [`Daemon::relay_key`] does, and tells the windows showing every
 	/// window the structures together when it is a window's key. Returns
 	/// the key's revision now ([`Daemon::revision_of`]).
 	pub(super) fn relay_layout(&mut self, by: u64, window: String, json: String) -> u64 {
+		let json = if self.legacy_layout_writer(by) {
+			self.windows
+				.layouts
+				.get(&window)
+				.and_then(|kept| restore_legacy_folders(kept, &json))
+				.unwrap_or(json)
+		} else {
+			json
+		};
 		let every = window_key(&window);
 		if every {
 			self.follow_reveal(&json);

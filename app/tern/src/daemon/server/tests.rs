@@ -1401,6 +1401,115 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 	assert_eq!(inspect_layout(&mut next, &launch), None);
 }
 
+#[test]
+fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
+	use serde_json::{Value, json};
+
+	fn space(layout: &Value, id: u64) -> &Value {
+		layout["spaces"].as_array().unwrap().iter()
+			.find(|space| space["id"] == id).expect("the session is kept")
+	}
+
+	for every in [false, true] {
+		for swaps in [false, true] {
+			let (_wakeup, notes) = channel().expect("channel");
+			let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+			let send = |daemon: &mut Daemon, from, request: Request| {
+				let frame = request.frame().expect("encode request");
+				let mut stream: &[u8] = frame.as_ref();
+				let payload = wire::read_frame(&mut stream).expect("read request frame");
+				let request = Request::decode(Bytes::from(payload)).expect("decode request");
+				daemon.note(Note::Request(from, request));
+			};
+			let open = |daemon: &mut Daemon, id, version, window: &str, every| {
+				let rx = join(daemon, id);
+				send(daemon, id, Request::Hello {
+					version,
+					identity: None,
+					kind: ClientKind::Window,
+					window: window.to_owned(),
+					fresh: false,
+					every,
+				});
+				match &heard(&rx)[..] {
+					[Reply::Welcome { layout, .. }, ..] => {
+						let layout = layout.as_ref().map(|json| {
+							serde_json::from_str::<Value>(json).expect("decode welcome layout")
+						});
+						(rx, layout)
+					},
+					other => panic!("no welcome: {other:?}"),
+				}
+			};
+			let save = |daemon: &mut Daemon, id, layout: &Value| {
+				send(daemon, id, Request::Layout(layout.to_string()));
+			};
+			let (_first, _) = open(&mut daemon, 1, wire::VERSION, "", false);
+			let (_second, _) = open(&mut daemon, 2, wire::VERSION, "2", false);
+			let legacy = json!({"space": 1, "spaces": [
+				{"id": 1, "key": "first", "name": "API"},
+				{"id": 3, "key": "deleted", "name": "Docs"},
+			]});
+			save(&mut daemon, 1, &legacy);
+			let (_reader, old_layout) = open(&mut daemon, 3, wire::VERSION, "", false);
+			assert_eq!(old_layout.unwrap()["spaces"][0].get("start_folder"), None);
+			let mut configured = legacy;
+			configured["spaces"][0]["start_folder"] = json!("~/API files");
+			configured["spaces"][1]["start_folder"] = json!("~/old docs");
+			save(&mut daemon, 1, &configured);
+			save(&mut daemon, 2, &json!({"space": 2, "spaces": [
+				{"id": 2, "key": "second", "name": "Web", "start_folder": "/srv/web"},
+			]}));
+
+			let (old, layout) =
+				open(&mut daemon, 4, wire::SESSION_START_FOLDER_LEVEL - 1, "", every);
+			let mut layout = layout.expect("the old window reads the layout");
+			let spaces = layout["spaces"].as_array_mut().expect("saved sessions");
+			for space in spaces.iter_mut() {
+				space.as_object_mut().unwrap().remove("start_folder");
+			}
+			spaces[0]["name"] = json!("API renamed");
+			// Reusing the name (or even the number) is not the same session.
+			spaces[1]["key"] = json!("replacement");
+			spaces.rotate_left(1);
+			layout["tabs"] = json!([
+				{"id": 12, "space": 1, "name": null, "root": {"Leaf": 7}, "focus": 7, "zoomed": false},
+			]);
+			layout["panes"] = json!([{"id": 7, "cwd": "/original", "command": null}]);
+			if swaps {
+				send(&mut daemon, 4, Request::SwapLayout { id: 1, base: 0, json: layout.to_string() });
+				assert!(heard(&old).iter().any(|reply| {
+					matches!(reply, Reply::LayoutSwapped { id: 1, swapped: true, .. })
+				}));
+			} else {
+				save(&mut daemon, 4, &layout);
+			}
+
+			let (current, saved) = open(&mut daemon, 5, wire::VERSION, "", every);
+			let mut saved = saved.expect("the current window reads back the edit");
+			assert_eq!(space(&saved, 1)["name"], "API renamed");
+			assert_eq!(space(&saved, 1)["start_folder"], "~/API files",
+				"old client writing every={every}, swap={swaps} must not erase the override");
+			assert_eq!(space(&saved, 3)["key"], "replacement");
+			assert_eq!(space(&saved, 3).get("start_folder"), None);
+			if every {
+				assert_eq!(space(&saved, 2)["start_folder"], "/srv/web");
+			}
+			assert_eq!(saved["tabs"][0]["id"], 12);
+			assert_eq!(saved["panes"][0]["cwd"], "/original");
+			saved["spaces"].as_array_mut().unwrap().iter_mut().find(|space| space["id"] == 1)
+				.unwrap().as_object_mut().unwrap().remove("start_folder");
+			send(&mut daemon, 5, Request::SwapLayout { id: 2, base: 0, json: saved.to_string() });
+			assert!(heard(&current).iter().any(|reply| {
+				matches!(reply, Reply::LayoutSwapped { id: 2, swapped: true, .. })
+			}));
+			let (_reopened, saved) = open(&mut daemon, 6, wire::VERSION, "", every);
+			let saved = saved.expect("the cleared layout still holds the tab");
+			assert_eq!(space(&saved, 1).get("start_folder"), None);
+		}
+	}
+}
+
 #[cfg(unix)]
 #[test]
 fn a_chat_whose_folder_is_missing_waits_for_it_instead_of_resuming_elsewhere() {
