@@ -895,7 +895,7 @@ impl SavedPane {
 			github: p.github().cloned(),
 			carly: p.is_carly(),
 			chooser: p.is_chooser(),
-			chooser_session_folder: p.dir.session_folder,
+			chooser_session_folder: p.folder_of,
 			workplane: p.workplane().copied(),
 			restored: false,
 			note: p.note.clone(),
@@ -939,10 +939,11 @@ impl SavedPane {
 		} else if self.carly {
 			Pane::carly_block(id, cwd)
 		} else if self.chooser {
-			Pane::chooser_block(id, super::WorkDir {
-				session_folder: self.chooser_session_folder,
-				..cwd.into()
-			})
+			Pane {
+				body: super::Body::Chooser,
+				folder_of: self.chooser_session_folder,
+				..Pane::new(id, cwd, None)
+			}
 		} else if let Some(workplane) = self.workplane {
 			Pane::workplane_block(id, cwd, workplane)
 		} else {

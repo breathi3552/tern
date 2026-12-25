@@ -166,6 +166,8 @@ pub struct Pane {
 	pub term:                 Option<Terminal>,
 	/// Where it works ([`WorkDir`]).
 	pub dir:                  WorkDir,
+	/// Host session to consult on first launch (including a deferred chooser).
+	pub(super) folder_of:     Option<u64>,
 	/// The title the program set (OSC 0/2), empty when none. The running
 	/// command's first surface clears it: until then it is the shell's.
 	pub title:                String,
@@ -967,21 +969,13 @@ pub struct WorkDir {
 	/// The working directory: where it started, then what the shell reports
 	/// (OSC 7), or, with no shell reporting it (an agent), where its daemon
 	/// sees its program work.
-	pub path:                  PathBuf,
+	pub path:     PathBuf,
 	/// The host that reported `cwd` when it isn't this machine (`ssh` in the
 	/// pane, or a remote host's shell): `cwd` names a directory there.
-	pub host:                  Option<String>,
+	pub host:     Option<String>,
 	/// The shell reported its directory (OSC 7) at least once; otherwise
 	/// `cwd` is where it started or where its program moved.
-	pub reported:              bool,
-	/// Host-local session id for the first launch, including a chooser's choice.
-	pub(super) session_folder: Option<u64>,
-}
-
-impl From<PathBuf> for WorkDir {
-	fn from(path: PathBuf) -> Self {
-		Self { path, host: None, reported: false, session_folder: None }
-	}
+	pub reported: bool,
 }
 
 /// The commands a pane's shell reported: the one running, the ones that
@@ -1141,10 +1135,6 @@ impl Pane {
 	/// A block about to start in `cwd`, running `command` (`None`: the
 	/// shell).
 	pub(super) fn new(id: u64, cwd: PathBuf, command: Option<String>) -> Self {
-		Self::starting(id, cwd.into(), command)
-	}
-
-	pub(super) fn starting(id: u64, dir: WorkDir, command: Option<String>) -> Self {
 		Self {
 			id,
 			agent: AgentTurn {
@@ -1167,7 +1157,8 @@ impl Pane {
 				reports:    false,
 			},
 			term: None,
-			dir,
+			dir: WorkDir { path: cwd, host: None, reported: false },
+			folder_of: None,
 			title: String::new(),
 			surfaced: false,
 			exited: None,
