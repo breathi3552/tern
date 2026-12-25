@@ -574,7 +574,6 @@ struct Editor {
 	/// The setting names fonts: the suggestions are families, each in its
 	/// own face ([`FontPicker::suggest`]), not [`PrefsModel::suggest`]'s.
 	fonts:       Option<FontPicker>,
-	suggest:     Option<TextSuggestions>,
 }
 
 /// Where a stacked page opened from a search result lands ([`show_at`]):
@@ -4223,15 +4222,6 @@ pub fn text<M: PrefsModel>(
 	text_row(doc, prefs, model, sec, label, hint, placeholder, get, set, None)
 }
 
-#[derive(Clone, Copy)]
-struct TextSuggestions(fn(&str) -> Vec<String>);
-
-/// Sets the suggestions for this text row's stacked editor, independently of
-/// its translated label. Pass the control slot returned by [`text`].
-pub fn text_suggestions(doc: &mut Document, control: NodeId, suggest: fn(&str) -> Vec<String>) {
-	doc.set_state(control, TextSuggestions(suggest));
-}
-
 /// A font family row: a [`text`] row picking among the families there are
 /// ([`FontPicker`]); returns its control slot.
 ///
@@ -4372,7 +4362,6 @@ fn link_row<M: PrefsModel>(
 		});
 	let (label, placeholder) = (label.to_owned(), placeholder.to_owned());
 	doc.on_event(row, EventKind::Click, move |doc, _| {
-		let suggest = doc.state::<TextSuggestions>(ctl).copied();
 		if let Some(p) = doc.state_mut::<PrefsInner>(root) {
 			p.edit = Some(Editor {
 				label: label.clone(),
@@ -4381,7 +4370,6 @@ fn link_row<M: PrefsModel>(
 				write: Rc::clone(&write),
 				list: NodeId::default(),
 				fonts,
-				suggest,
 			});
 		}
 		sync(doc, Prefs { root });
@@ -4451,37 +4439,33 @@ fn editor(doc: &mut Document, root: NodeId) {
 /// when there are none): each what picking it sets, the family it names
 /// (drawn in) when it picks a font.
 fn suggestions(doc: &mut Document, root: NodeId, value: &str) {
-	let Some(prefs) = doc.state::<PrefsInner>(root) else {
+	let Some((label, list, write, fonts, policy_suggest)) =
+		doc.state::<PrefsInner>(root).and_then(|p| {
+			let e = p.edit.as_ref()?;
+			Some((e.label.clone(), e.list, Rc::clone(&e.write), e.fonts, p.policy_suggest.clone()))
+		})
+	else {
 		return;
 	};
-	let Some(edit) = prefs.edit.as_ref() else {
-		return;
-	};
-	let found: Vec<(String, Option<FamilyInfo>)> = match edit.fonts {
+	let found: Vec<(String, Option<FamilyInfo>)> = match fonts {
 		Some(picker) => picker
 			.suggest(&doc.fonts, value, value.len())
 			.into_iter()
 			.map(|(family, picked)| (picked, Some(family)))
 			.collect(),
 		None => {
-			let items = if let Some(TextSuggestions(suggest)) = edit.suggest {
-				suggest(value)
-			} else {
-				prefs
-					.policy_suggest
-					.as_ref()
-					.map(|f| f(&edit.label, value))
-					.filter(|v| !v.is_empty())
-					.unwrap_or_else(|| {
-						doc.state::<PrefsSource>(root)
-							.map(|s| s.suggest(&edit.label, value))
-							.unwrap_or_default()
-					})
-			};
+			let items = policy_suggest
+				.as_ref()
+				.map(|f| f(&label, value))
+				.filter(|v| !v.is_empty())
+				.unwrap_or_else(|| {
+					doc.state::<PrefsSource>(root)
+						.map(|s| s.suggest(&label, value))
+						.unwrap_or_default()
+				});
 			items.into_iter().map(|s| (s, None)).collect()
 		},
 	};
-	let (list, write) = (edit.list, Rc::clone(&edit.write));
 	let head = doc.parent(list).and_then(|sec| {
 		doc.children(sec)
 			.iter()

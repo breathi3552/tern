@@ -200,7 +200,7 @@ fn language(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	language(doc, prefs, model);
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.pages.tabs_and_splits"));
-	let shell = text(
+	text(
 		doc,
 		prefs,
 		model,
@@ -211,7 +211,6 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.shell.clone(),
 		|s, v| s.shell = v,
 	);
-	kit::text_suggestions(doc, shell, super::phone::suggest_shell);
 	segmented(
 		doc,
 		prefs,
@@ -260,7 +259,7 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.new_tabs,
 		|s, v| s.new_tabs = v,
 	);
-	#[cfg(native)]
+	#[cfg(desktop)]
 	start_folder(doc, prefs, model, sec);
 	segmented(
 		doc,
@@ -396,15 +395,13 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 }
 
 /// General › Tabs and splits › Global start folder: the host's default folder
-/// ([`settings::Settings::start_folder`]). Desktop uses the path picker;
-/// the phone's stacked settings use the existing text editor.
-#[cfg(native)]
+/// ([`settings::Settings::start_folder`]). The desktop build also uses
+/// its existing text editor when running with stacked settings.
+#[cfg(desktop)]
 fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec: NodeId) {
+	use crate::view::git::pathpick;
+
 	let remote_host = model.remote_host;
-	#[cfg(not(desktop))]
-	if remote_host.is_none() {
-		return;
-	}
 	let host = remote_host.and_then(|id| model.hosts.iter().find(|host| host.id == id));
 
 	let host = host
@@ -412,8 +409,8 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 	let hint =
 		stencil_i18n::tr!("prefs.pages.where_new_windows_and_sessions_on_host", host = host.as_ref());
 	let label = stencil_i18n::tr!("prefs.pages.global_start_folder");
-	if !cfg!(desktop) || prefs.stacked(doc) {
-		let ctl = text(
+	if prefs.stacked(doc) {
+		text(
 			doc,
 			prefs,
 			model,
@@ -424,30 +421,11 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 			|s| s.start_folder.clone(),
 			|s, v| s.start_folder = v,
 		);
-		if remote_host.is_none() {
-			kit::text_suggestions(doc, ctl, super::phone::suggest_folder);
-		}
 		return;
 	}
-	#[cfg(desktop)]
-	start_folder_picker(doc, prefs, model, sec, &label, &hint);
-}
-
-#[cfg(desktop)]
-fn start_folder_picker(
-	doc: &mut Document,
-	prefs: kit::Prefs,
-	model: &mut TernPrefsModel,
-	sec: NodeId,
-	label: &str,
-	hint: &str,
-) {
-	use crate::view::git::pathpick;
-
-	let ctl = super::path_row(doc, prefs, sec, label, hint);
+	let ctl = super::path_row(doc, prefs, sec, &label, &hint);
 	let at = super::remote::place_key(doc, prefs, model, ctl, "start_folder");
 	let value = super::remote::settings(model, at).start_folder.clone();
-	let remote_host = model.remote_host;
 	crate::view::defer(doc, move |app| {
 		if !app.ui.contains(ctl) {
 			return;
