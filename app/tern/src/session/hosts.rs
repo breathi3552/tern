@@ -1401,7 +1401,7 @@ impl Session {
 		value: String,
 	) -> Option<flume::Receiver<bool>> {
 		let host = host_of(id);
-		if host == LOCAL || !self.supports_space_start_folder(host) {
+		if on_this_machine(host) || !self.supports_space_start_folder(host) {
 			return None;
 		}
 		let mut layout = self.structure(host);

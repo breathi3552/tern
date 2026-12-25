@@ -6,7 +6,7 @@ use super::Tern;
 use crate::{
 	browse::Source,
 	daemon::client::{Client, Depth, Listing},
-	session::hosts::{HostState, LOCAL, host_of},
+	session::hosts::{HostState, host_of, on_this_machine},
 };
 
 /// The exact Session and host connection an editor opened for.
@@ -34,7 +34,7 @@ impl Target {
 	/// Captures the real remote host, never substituting the local filesystem.
 	pub(in crate::view) fn capture(app: &Tern, id: u64) -> Result<Self, Error> {
 		let space = app.session.space_of(id).ok_or(Error::Gone)?;
-		let remote = if host_of(id) == LOCAL {
+		let remote = if on_this_machine(host_of(id)) {
 			None
 		} else {
 			let (client, connection) = Self::connected(app, id)?;
@@ -108,7 +108,7 @@ impl Target {
 		Ok(Save::Publishing { value, reply })
 	}
 
-	/// Progress a pending remote save on native session/directory wakes.
+	/// Progress a pending remote save on session/directory wakes.
 	/// `true` means the target host confirmed the mutation.
 	pub(in crate::view) fn poll(
 		&self,

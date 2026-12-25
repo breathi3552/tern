@@ -1959,7 +1959,7 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		super::defer(doc, move |app| cancel_editor(app, pop));
 	});
 	show_editor(app, pop, origin, true);
-	if host_of(id) != LOCAL {
+	if !crate::session::hosts::on_this_machine(host_of(id)) {
 		use super::services::{Capability, after_views};
 		after_views(app, pop, &[Capability::Browse, Capability::Session], pathpick::poll);
 	}
