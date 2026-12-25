@@ -560,22 +560,11 @@ pub(in crate::view) fn poll_picker(doc: &mut Document, Picker { input }: Picker)
 			.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
 	});
 	entries.truncate(LIMIT);
-	let root = listing.root();
-	let missing_root = root.is_none();
-	let here = root.unwrap_or_else(|| {
+	let here = listing.root().unwrap_or_else(|| {
 		let (dir, _) = split(doc.input_value(input));
 		expand(&dir, Some(Path::new("~"))).display().to_string()
 	});
-	let missing = listing.error().map(|error| {
-		if picker.literal_remote {
-			if missing_root {
-				return tr!("cli.session_hosts.the_host_is_not_connected").into_owned();
-			}
-			return tr!("git.pathpick.value_does_not_exist", value = &here);
-		}
-		error
-	});
-	arrive(doc, input, &mut picker, entries, &here, false, missing);
+	arrive(doc, input, &mut picker, entries, &here, false, listing.error());
 	doc.set_state(input, picker);
 }
 
