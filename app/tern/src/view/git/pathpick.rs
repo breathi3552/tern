@@ -190,6 +190,7 @@ struct Listing {
 	root:       NodeId,
 	kind:       Kind,
 	source:     Source,
+	session_folder: bool,
 	on_change:  OnChange,
 	/// The folder part and name prefix last listed ([`split`]).
 	asked:      (String, String),
@@ -242,6 +243,19 @@ pub struct Opts<'a> {
 
 /// Mounts a picker into `parent` and lists the initial completions.
 pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
+	mount_picker(app, parent, opts, false)
+}
+
+/// Mounts the editor whose input is a path expression on the target host.
+pub(in crate::view) fn mount_session_folder(
+	app: &mut Tern,
+	parent: NodeId,
+	opts: &Opts<'_>,
+) -> Picker {
+	mount_picker(app, parent, opts, true)
+}
+
+fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, session_folder: bool) -> Picker {
 	let doc = &mut app.ui;
 	let root = doc.create(Tag::Div);
 	doc.append(parent, root);
@@ -279,6 +293,7 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 		root,
 		kind: opts.kind,
 		source: opts.source.clone(),
+		session_folder,
 		on_change: opts.on_change.clone(),
 		asked: Default::default(),
 		here: String::new(),
@@ -422,7 +437,12 @@ fn fill(doc: &mut Document, input: NodeId, picker: &mut Listing) {
 	}
 	if let Source::Remote(client) = &picker.source {
 		let depth = Depth::Children { hidden: prefix.starts_with('.') };
-		let listing = client.list_dir(picker.asked.0.trim(), depth, picker.kind == Kind::Dir);
+		let path = if picker.session_folder {
+			std::borrow::Cow::Borrowed(picker.asked.0.trim())
+		} else {
+			dir_path.to_string_lossy()
+		};
+		let listing = client.list_dir(&path, depth, picker.kind == Kind::Dir);
 		picker.pending = Some(Pending { listing, listed: Vec::new() });
 		return;
 	}
@@ -546,7 +566,7 @@ pub fn poll(app: &mut Tern) {
 			expand(&dir, Some(Path::new("~"))).display().to_string()
 		});
 		let missing = pending.listing.error().map(|error| {
-			if editor.is_some_and(|editor| editor.input == input) {
+			if picker.session_folder {
 				if pending.listing.root().is_none() {
 					return tr!("cli.session_hosts.the_host_is_not_connected").into_owned();
 				}

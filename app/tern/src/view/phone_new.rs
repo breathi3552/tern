@@ -318,22 +318,19 @@ fn create(app: &mut Tern, kind: Kind) {
 /// Starts `command` (`None`: a shell) in `dir` (`None`: where a new tab or
 /// pane would), in a tab of its own or beside the focused pane.
 fn launch(app: &mut Tern, dir: Option<PathBuf>, command: Option<String>, in_tab: bool) {
-	let mut launch = Launch { cwd: dir, command, block: None };
+	let launch = Launch { cwd: dir, command, block: None };
 	let s = &mut app.session;
 	if let Some(focus) = s.focus_id().filter(|_| in_tab) {
 		s.split_at(focus, Dir::Right, launch);
 	} else {
-		// Resolve the same default as New Tab, but the Terminal tile always
-		// opens a shell, even when New Tab is configured to open a chooser.
-		if !in_tab && launch.cwd.is_none() && launch.command.is_none() {
-			let Some(cwd) = s.new_tab_start_dir() else {
-				app.render();
-				return;
-			};
-			launch.cwd = Some(cwd);
-		}
+		let implicit_terminal = !in_tab && launch.cwd.is_none() && launch.command.is_none();
 		s.nav.landing = Landing::Tab;
-		s.new_tab_with(launch);
+		// The Terminal tile opens a shell, not the configured chooser.
+		if implicit_terminal {
+			s.new_tab_terminal();
+		} else {
+			s.new_tab_with(launch);
+		}
 		s.nav.landing = Landing::Beside;
 	}
 	app.render();

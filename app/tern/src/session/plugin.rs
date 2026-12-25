@@ -180,18 +180,21 @@ impl Session {
 		how: Where,
 	) -> Option<u64> {
 		let plugin = self.plugin_pane(host, kind, args)?;
-		let cwd = cwd.unwrap_or_else(|| match host {
-			_ if host == self.current_host() => self.start_dir(),
-			hosts::LOCAL => self.local_home(),
-			_ => hosts::remote_home(),
-		});
+		let cwd = cwd.map_or_else(
+			|| match host {
+				_ if host == self.current_host() => self.implicit_launch_dir(),
+				hosts::LOCAL => super::LaunchDir::Path(self.local_home()),
+				_ => super::LaunchDir::Path(hosts::remote_home()),
+			},
+			super::LaunchDir::Path,
+		);
 		// A tab's entire layout belongs to one host. Resolve the requested
 		// placement only after restoring that host's current session.
 		self.switch_host(host);
 		let focus = self.focus_id();
 		let how = if plugin.fullscreen { Where::Tab } else { how };
 		// A plugin block runs no program to confine.
-		let id = self.add_pane_on(host, cwd, None, Some(plugin), None);
+		let id = self.add_pane_in(host, cwd, None, Some(plugin), None);
 		match how {
 			Where::Tab => self.open_beside(None, id),
 			Where::Pip => {

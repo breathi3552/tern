@@ -278,7 +278,7 @@ impl Daemon {
 			let Some(plugins) = &self.hubs.plugins else {
 				return Err(no_block(&launch.kind));
 			};
-			let cwd = super::spawn_cwd(&spawn.cwd);
+			let cwd = super::spawn_cwd(spawn, || expand_home(&spawn.cwd));
 			let block = BlockLaunch {
 				kind:  launch.kind.clone(),
 				args:  launch.args.clone(),
