@@ -292,7 +292,7 @@ fn pick_folder(app: &mut Tern) {
 
 /// Creates `kind` where the choices say; the sheet drops first.
 fn create(app: &mut Tern, space: u64, kind: Kind) {
-	if space != app.session.space {
+	if matches!(kind, Kind::Terminal) && space != app.session.space {
 		phone_sheet::close(app);
 		return;
 	}

@@ -301,13 +301,13 @@ fn folders(
 	list: impl Fn(&std::path::Path) -> Vec<String>,
 ) -> Vec<String> {
 	let value = value.trim();
-	let (dir, leaf) = match value.rfind(std::path::is_separator) {
+	let (dir, leaf) = match value.rfind('/') {
 		Some(at) => value.split_at(at + 1),
 		None if value == "~" => ("~/", ""),
 		None => ("~/", value),
 	};
 	let path = match dir.strip_prefix('~') {
-		Some(rest) => home.join(rest.trim_start_matches(std::path::is_separator)),
+		Some(rest) => home.join(rest.trim_start_matches('/')),
 		// An absolute path replaces `home`.
 		None => home.join(dir),
 	};

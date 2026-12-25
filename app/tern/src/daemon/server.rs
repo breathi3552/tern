@@ -4328,15 +4328,12 @@ impl Daemon {
 /// Expands a Session's expression on its host. Ordinary terminal and
 /// plugin launches each retain their original path and fallback rules.
 fn spawn_cwd(spawn: &Spawn, ordinary: impl FnOnce() -> PathBuf) -> PathBuf {
-	let session_folder = spawn.session_folder();
-	let dir = session_folder.map_or_else(ordinary, expand_home);
-	if dir.is_dir() {
-		return dir;
+	if let Some(path) = spawn.session_folder() {
+		return crate::settings::start_folder_in(path, &crate::session::home_dir());
 	}
-	if let Some(cwd) = session_folder {
-		tracing::warn!(cwd, "the Session Start folder is not a directory: starting at home");
-	}
-	crate::session::home_dir()
+	Some(ordinary())
+		.filter(|dir| dir.is_dir())
+		.unwrap_or_else(crate::session::home_dir)
 }
 
 /// A program [`Daemon::spawn_term`] started: its terminal, and the program,
