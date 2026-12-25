@@ -53,11 +53,6 @@ impl LayoutSync {
 		self.unanswered.push_back((id, json));
 	}
 
-	/// This connection cannot acknowledge the explicit edit any longer.
-	pub(super) fn cancel(&mut self, id: u64) {
-		self.unanswered.retain(|(sent, _)| *sent != id);
-	}
-
 	/// Whether `json`, the window's structure, is how it shows the welcome's
 	/// and no edit of its own.
 	pub(super) fn as_welcomed(&self, json: &str) -> bool {
@@ -132,23 +127,9 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 	for space in &mine.spaces {
 		let was = base.spaces.iter().find(|s| s.id == space.id);
 		match (theirs.spaces.iter().position(|s| s.id == space.id), was) {
-			(Some(at), Some(was)) => {
-				let saved = &mut theirs.spaces[at];
-				// A folder save may have reached the daemon before its reply
-				// was lost. Compare the ordinary layout edit without that
-				// separately saved value, then keep the daemon's folder.
-				let folder = (saved.start_folder != was.start_folder
-					&& space.start_folder == was.start_folder
-					&& !was.key.is_empty()
-					&& space.key == was.key
-					&& saved.key == was.key)
-					.then(|| std::mem::replace(&mut saved.start_folder, was.start_folder.clone()));
-				if same(was, saved) {
-					*saved = space.clone();
-				}
-				if let Some(folder) = folder {
-					saved.start_folder = folder;
-				}
+			// Only the window changed it.
+			(Some(at), Some(was)) if same(was, &theirs.spaces[at]) => {
+				theirs.spaces[at] = space.clone();
 			},
 			// The window made it.
 			(None, None) => theirs.spaces.push(space.clone()),

@@ -1974,31 +1974,15 @@ fn update_session_folder(app: &mut Tern, pop: NodeId, submit: bool) {
 		return;
 	}
 	let picker = editor.picker;
-	if submit || editor.target.saving() {
-		let mut editor = app
-			.ui
-			.take_state::<SessionFolder>(pop)
-			.expect("live editor");
-		let result = if submit {
-			editor.target.submit(app, picker.input)
-		} else {
-			editor.target.poll(app, picker.input)
-		};
-		app.ui.set_state(pop, editor);
-		match result {
-			Ok(true) => {
-				cancel_editor(app, pop);
-				return;
-			},
-			Err(error) => error.show(app),
-			Ok(false) => {},
-		}
-	}
 	if submit {
+		let value = app.ui.input_value(picker.input);
+		match editor.target.submit(&mut app.session, value) {
+			Ok(()) => cancel_editor(app, pop),
+			Err(error) => error.show(app),
+		}
 		return;
 	}
-	let editor = app.ui.state::<SessionFolder>(pop).expect("live editor");
-	if editor.target.check(app).is_ok() {
+	if editor.target.check(&app.session).is_ok() {
 		pathpick::poll_picker(&mut app.ui, picker);
 	} else {
 		pathpick::invalidate_remote(&mut app.ui, picker);

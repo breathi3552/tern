@@ -405,73 +405,37 @@ fn remote_session_start_folders_preserve_host_paths_and_require_peer_support() {
 
 #[cfg(desktop)]
 #[test]
-fn pending_remote_folder_saves_leave_other_layout_edits_intact() {
+fn remote_folder_set_and_clear_are_published_with_the_layout() {
 	use crate::daemon::{
-		client::{self, LinkState, Welcome},
+		client::{self, Welcome},
 		identity::Identity,
-		wire::{Reply, Request, SESSION_START_FOLDER_LEVEL},
+		wire::{Request, SESSION_START_FOLDER_LEVEL},
 	};
 
-	// A lost acknowledgement does not tell the window whether the host
-	// saved the folder. In either case the concurrent rename must go out.
-	for kept in [false, true] {
-		let original = r#"{"space": 1, "spaces": [
-			{"id": 1, "key": "project", "name": "Project", "start_folder": "/srv/original"}
-		]}"#;
-		let (client, sent) = client::recording(SESSION_START_FOLDER_LEVEL, None);
-		let mut s = session();
-		s.settings.new_blocks = crate::settings::NewBlocks::Shell;
-		let host = s
-			.attach_client("test@folder.invalid", client.clone(), Welcome {
-				ids:      1 << 20,
-				layout:   Some(original.to_owned()),
-				identity: Identity::local(),
-				conn:     1,
-				build:    None,
-				version:  SESSION_START_FOLDER_LEVEL,
-				plugins:  None,
-				window:   Some(String::new()),
-			})
-			.expect("a remote host");
-		s.set_wake(Wake::Noop);
-		let space = s.space;
-		let connection = s.host(host).unwrap().link.incarnation;
-		let save = s
-			.publish_session_start_folder(
-				space,
-				"project",
-				&client,
-				connection,
-				"/srv/project".to_owned(),
-			)
-			.expect("a pending save");
-		let staged = sent
-			.lock()
-			.iter()
-			.find_map(|request| match request {
-				Request::SwapLayout { json, .. } => Some(json.clone()),
-				_ => None,
-			})
-			.expect("the save was sent to the host");
-		assert_eq!(
-			s.space_of(space)
-				.and_then(|space| space.start_folder.as_deref()),
-			Some("/srv/original")
-		);
-		sent.lock().clear();
-		s.rename_space(space, "Renamed".to_owned());
-		s.new_tab_in(PathBuf::from("/srv/tab"));
-		s.rename_tab(Some("Unrelated tab"));
-		s.publish();
+	let original = r#"{"space": 1, "spaces": [
+		{"id": 1, "key": "project", "name": "Project", "start_folder": "/srv/original"}
+	]}"#;
+	let (client, sent) = client::recording(SESSION_START_FOLDER_LEVEL, None);
+	let mut s = session();
+	s.attach_client("test@folder.invalid", client, Welcome {
+		ids:      1 << 20,
+		layout:   Some(original.to_owned()),
+		identity: Identity::local(),
+		conn:     1,
+		build:    None,
+		version:  SESSION_START_FOLDER_LEVEL,
+		plugins:  None,
+		window:   Some(String::new()),
+	})
+	.expect("a remote host");
+	s.set_wake(Wake::Noop);
+	let space = s.space;
+	s.rename_space(space, "Renamed".to_owned());
 
-		s.link_changed(host, LinkState::Reconnecting { attempt: 1, error: String::new() });
-		assert!(matches!(save.try_recv(), Ok(false) | Err(flume::TryRecvError::Disconnected)));
-		client.hear(Reply::Layout {
-			json:     if kept { staged } else { original.to_owned() },
-			revision: 0,
-		});
-		s.poll();
-		s.link_changed(host, LinkState::Connected);
+	for (input, expected) in [("~/project files", Some("~/project files")), (" \t ", None)] {
+		sent.lock().clear();
+		assert!(s.set_session_start_folder(space, input));
+		assert_eq!(s.space_of(space).unwrap().start_folder.as_deref(), expected);
 		s.publish();
 		let layout: attach::Structure = sent
 			.lock()
@@ -480,23 +444,12 @@ fn pending_remote_folder_saves_leave_other_layout_edits_intact() {
 				Request::SwapLayout { json, .. } => Some(serde_json::from_str(json).expect("layout")),
 				_ => None,
 			})
-			.expect("the other layout edits still go out");
+			.expect("the ordinary layout update");
 		let [saved] = layout.spaces.as_slice() else {
 			panic!("only the remote session")
 		};
 		assert_eq!(saved.name, "Renamed");
-		let expected = if kept {
-			"/srv/project"
-		} else {
-			"/srv/original"
-		};
-		assert_eq!(saved.start_folder.as_deref(), Some(expected));
-		assert!(
-			layout
-				.tabs
-				.iter()
-				.any(|tab| tab.name.as_deref() == Some("Unrelated tab"))
-		);
+		assert_eq!(saved.start_folder.as_deref(), expected);
 	}
 }
 

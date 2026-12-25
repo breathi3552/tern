@@ -3387,10 +3387,16 @@ impl Session {
 				.is_some_and(|client| client.level() >= crate::daemon::wire::SESSION_START_FOLDER_LEVEL)
 	}
 
-	/// Applies a local edit or an acknowledged daemon edit without resolving
-	/// the raw expression. Blank input restores inheritance.
+	/// Edits the raw expression as part of the ordinary layout. Blank input
+	/// restores inheritance.
 	pub(crate) fn set_session_start_folder(&mut self, id: u64, path: &str) -> bool {
-		if !self.supports_space_start_folder(hosts::host_of(id)) {
+		let host = hosts::host_of(id);
+		if !self.supports_space_start_folder(host)
+			|| (!hosts::on_this_machine(host)
+				&& !self
+					.host(host)
+					.is_some_and(|host| host.link.state == hosts::HostState::Connected))
+		{
 			return false;
 		}
 		let Some(space) = self.spaces.iter_mut().find(|s| s.id == id) else {
@@ -3399,7 +3405,7 @@ impl Session {
 		let path = (!path.trim().is_empty()).then_some(path);
 		if space.start_folder.as_deref() != path {
 			space.start_folder = path.map(str::to_owned);
-			self.version += 1;
+			self.touch();
 		}
 		true
 	}
