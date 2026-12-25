@@ -75,7 +75,7 @@ use crate::{
 	profile, program,
 	settings::{
 		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, MarkdownColors,
-		PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
+		NewBlocks, PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
 	},
 	view::services::{Capability, CapabilityBus},
 };
@@ -1538,17 +1538,18 @@ impl Session {
 		self.add_pane_on(self.space, cwd, command, None, into)
 	}
 
-	/// Adds what a new tab or split opens by [`Settings::new_blocks`] in
+	/// Adds the requested new block type in
 	/// session `space`, in `cwd`, bound for tab `into` ([`Self::add_pane_on`]):
 	/// a shell or agent block, or a chooser asking which block to open
 	/// ([`chooser`]).
 	fn add_new_block(
 		&mut self,
+		blocks: NewBlocks,
 		space: u64,
 		cwd: impl Into<Option<PathBuf>>,
 		into: Option<usize>,
 	) -> u64 {
-		match self.settings.new_blocks.kind() {
+		match blocks.kind() {
 			Some(kind) => {
 				let command = self.command(kind);
 				self.add_pane_on(space, cwd, command, None, into)
@@ -1977,16 +1978,16 @@ impl Session {
 	/// Opens a tab with one pane where [`Settings::new_tabs`] says: the
 	/// focused pane's directory, or the session's Start folder.
 	pub fn new_tab(&mut self) {
-		self.open_new_tab(false);
+		self.open_new_tab(self.settings.new_blocks);
 	}
 
 	/// Opens an ordinary New Tab as a shell, regardless of the configured
 	/// block type. Used by the phone's Terminal tile.
 	pub(crate) fn new_tab_terminal(&mut self) {
-		self.open_new_tab(true);
+		self.open_new_tab(NewBlocks::Shell);
 	}
 
-	fn open_new_tab(&mut self, terminal: bool) {
+	fn open_new_tab(&mut self, blocks: NewBlocks) {
 		let host = self.current_host();
 		let dir = self.tab_dir();
 		if dir.is_none()
@@ -2007,15 +2008,11 @@ impl Session {
 			});
 			return;
 		}
-		let pane = if terminal {
-			self.add_pane_on(self.space, dir, None, None, None)
-		} else {
-			self.add_new_block(self.space, dir, None)
-		};
+		let pane = self.add_new_block(blocks, self.space, dir, None);
 		self.place_tab(self.space, pane);
 	}
 
-	/// A current or last directory takes precedence over both start folders.
+	/// The current or last directory to inherit; otherwise the launch supplies its default.
 	fn tab_dir(&self) -> Option<PathBuf> {
 		let inherited = match self.settings.new_tabs {
 			TabDir::Home => None,
@@ -2023,13 +2020,11 @@ impl Session {
 				self.nav.last_dirs.get(&self.space).map(PathBuf::as_path)
 			},
 			TabDir::Focused => self.focused().and_then(Self::inherited_dir),
-		};
-		let cwd = inherited.map(Path::to_owned).or_else(|| {
-			hosts::on_this_machine(self.current_host()).then(|| self.start_folder(self.space))
-		})?;
+		}?;
+		let cwd = inherited.to_owned();
 		// omp's session worktrees go when their session ends.
 		#[cfg(desktop)]
-		if self.settings.new_tabs == TabDir::Focused && self.current_host() == hosts::LOCAL {
+		if self.current_host() == hosts::LOCAL {
 			return Some(crate::omp::worktree::new_tab_dir(cwd, &self.git));
 		}
 		Some(cwd)
@@ -2205,7 +2200,7 @@ impl Session {
 	/// [`Settings::new_blocks`] says new tabs open starting in `cwd`
 	/// ([`Self::add_new_block`]), and makes it active.
 	fn open_tab(&mut self, space: u64, cwd: impl Into<Option<PathBuf>>) {
-		let pane = self.add_new_block(space, cwd, None);
+		let pane = self.add_new_block(self.settings.new_blocks, space, cwd, None);
 		self.place_tab(space, pane);
 	}
 
@@ -2290,7 +2285,8 @@ impl Session {
 			self.open_tab(self.space, cwd);
 			return;
 		};
-		let pane = self.add_new_block(self.space, cwd, Some(self.nav.active));
+		let pane =
+			self.add_new_block(self.settings.new_blocks, self.space, cwd, Some(self.nav.active));
 		let split = self.id();
 		if let Some(tab) = self.tab_mut() {
 			tab.root.split(focus, pane, split, axis);
