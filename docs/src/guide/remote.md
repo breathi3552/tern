@@ -169,8 +169,9 @@ the app, pairing and adding hosts by address.
 
 In the phone drawer, tap **…** beside a session and choose **Set session
 start folder...**. Suggestions come from that computer, not the phone.
-Tap **Done** to save `~` for your home there, or save an empty field to
-follow the computer's current **Global start folder**. If the connection
+Tap **Done** to submit `~` for your home there, or submit an empty field to
+follow the computer's current **Global start folder**. The editor closes
+without waiting for the computer to confirm the change. If the connection
 drops, reconnect and reopen the editor to check what was saved.
 
 A paired computer reaches the phone while the app is closed: an agent that

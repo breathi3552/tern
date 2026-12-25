@@ -1236,40 +1236,42 @@ fn desktop_remote_session_start_folder() {
 	let mut app = Tern::new(Session::new(settings, local_dir, true));
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	let host = attach(&mut app, &dir, &server);
+	let spec = pinned(&dir, &server, None);
+	let (reader, _) =
+		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("second client logs in");
 	let name = app.session.current_space().name.clone();
 	let press = |app: &mut Tern, key| desktop_key(app, key, Modifiers::default());
 	let save = |app: &mut Tern| {
 		press(app, Key::Enter);
-		view_until(app, "the folder editor to close after saving", |app| {
-			(!view::menus::editing(app)).then_some(())
+		assert!(!view::menus::editing(app), "confirm dismisses without a host reply");
+	};
+	let expect_synced = |app: &mut Tern, expected: Option<&str>| {
+		view_until(app, "the second client to read the saved layout", |_| {
+			let layout = reader.inspect().expect("second client inspects").layout?;
+			let layout: serde_json::Value = serde_json::from_str(&layout).expect("layout parses");
+			let space = layout["spaces"]
+				.as_array()?
+				.iter()
+				.find(|space| space["name"].as_str() == Some(name.as_str()))?;
+			(space["start_folder"].as_str() == expected).then_some(())
 		});
 	};
-	let alerts = |app: &Tern| {
-		app.ui
-			.query_all(".toast.err[role=alert]")
-			.expect("error toast selector")
-			.into_iter()
-			.map(|node| app.ui.text_content(node))
-			.collect::<Vec<_>>()
-	};
-	let reject = |app: &mut Tern, what| {
-		let earlier = alerts(app);
-		press(app, Key::Enter);
-		view_until(app, what, |app| alerts(app).into_iter().find(|text| !earlier.contains(text)));
-	};
-
 	// Inheritance uses the host's setting, which deliberately isn't HOME.
 	expect_remote_start_folder(&mut app, host, "/global");
-	// This directory exists in the client's home, but is invalid on the
-	// session's host. Rejection leaves the draft available for correction.
-	let input = open_remote_session_folder(&mut app, &name, "");
+	// A directory that exists only on the client can be saved, but the
+	// target host falls back to HOME until that same path exists there.
+	open_remote_session_folder(&mut app, &name, "");
 	type_session_folder(&mut app, "~/project local");
-	reject(&mut app, "an error for a folder that exists only on the client");
-	assert_eq!(app.ui.focused(), Some(input));
-	assert_eq!(app.ui.input_value(input), "~/project local");
+	save(&mut app);
+	expect_synced(&mut app, Some("~/project local"));
+	open_remote_session_folder(&mut app, &name, "~/project local");
 	press(&mut app, Key::Escape);
+	expect_remote_start_folder(&mut app, host, "");
+	std::fs::create_dir(home.join("project local")).expect("restore remote project");
+	expect_remote_start_folder(&mut app, host, "/project local");
+	std::fs::remove_dir(home.join("project local")).expect("remove remote project");
 
-	let input = open_remote_session_folder(&mut app, &name, "");
+	let input = open_remote_session_folder(&mut app, &name, "~/project local");
 	type_session_folder(&mut app, "~/proj");
 	let suggestions = format!("{SESSION_FOLDER_EDITOR} .pp-item");
 	view_until(&mut app, "the host's folder suggestion", |app| {
@@ -1297,8 +1299,6 @@ fn desktop_remote_session_start_folder() {
 	type_session_folder(&mut app, "project folder");
 	save(&mut app);
 	expect_remote_start_folder(&mut app, host, "/project folder");
-	std::fs::rename(&project, home.join("moved-project")).expect("remove saved path");
-	expect_remote_start_folder(&mut app, host, "");
 	open_remote_session_folder(&mut app, &name, "project folder");
 	type_session_folder(&mut app, "~");
 	save(&mut app);
@@ -1309,6 +1309,7 @@ fn desktop_remote_session_start_folder() {
 	open_remote_session_folder(&mut app, &name, "~");
 	type_session_folder(&mut app, "");
 	save(&mut app);
+	expect_synced(&mut app, None);
 	expect_remote_start_folder(&mut app, host, "/global");
 }
 

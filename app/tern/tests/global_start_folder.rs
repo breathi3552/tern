@@ -170,7 +170,7 @@ fn type_desktop_folder(session: &mut Session<Tern>, value: &str) {
 #[test]
 fn sidebar_edit_and_launch_follow_the_row_not_its_name_or_the_active_session() {
 	let root = tempfile::tempdir().unwrap();
-	let project = mkdir(root.path(), "project folder");
+	let project = root.path().join("project folder");
 	let project_path = path_text(&project);
 	let mut session = boot(root.path(), false);
 	run(&mut session, "tabs vertical");
@@ -184,13 +184,32 @@ fn sidebar_edit_and_launch_follow_the_row_not_its_name_or_the_active_session() {
 	app.session.rename_space(website, "Storefront".into());
 	app.render();
 	run(&mut session, "key Enter");
+	assert!(
+		session
+			.app()
+			.ui
+			.query_all(DESKTOP_FOLDER_INPUT)
+			.unwrap()
+			.is_empty()
+	);
 	assert_eq!(session.app().session.space, primary);
 	assert_eq!(session.app().session.focus_id(), primary_pane);
+
+	sidebar_action(&mut session, Command::SetSessionStartFolder);
+	expect_draft(&mut session, DESKTOP_FOLDER_INPUT, &project_path);
+	run(&mut session, "key Escape");
 
 	run(&mut session, &format!("hover {INACTIVE_SESSION_HEAD:?}"));
 	run(&mut session, &format!("click \"{INACTIVE_SESSION_HEAD} [part=action]\""));
 	assert_eq!(session.app().session.space, website);
-	expect_dir(&mut session, &project);
+	let probe = if cfg!(windows) {
+		"if ((Get-Location).Path -eq $HOME) { 'tern-home:' + 'ok' }"
+	} else {
+		"test \"$PWD\" = \"$HOME\" && echo tern-home:'ok'"
+	};
+	run(&mut session, &format!("run {probe:?} done"));
+	run(&mut session, "expect tern-home:ok");
+	std::fs::create_dir(&project).unwrap();
 	run(&mut session, "session switch Primary");
 	sidebar_action(&mut session, Command::NewTab);
 	assert_eq!(session.app().session.space, website);
@@ -199,6 +218,15 @@ fn sidebar_edit_and_launch_follow_the_row_not_its_name_or_the_active_session() {
 
 	sidebar_action(&mut session, Command::SetSessionStartFolder);
 	expect_draft(&mut session, DESKTOP_FOLDER_INPUT, &project_path);
+	type_desktop_folder(&mut session, "   ");
+	run(&mut session, "key Enter");
+	sidebar_action(&mut session, Command::NewTab);
+	expect_dir(&mut session, root.path());
+	run(&mut session, "session switch Primary");
+
+	sidebar_action(&mut session, Command::SetSessionStartFolder);
+	expect_draft(&mut session, DESKTOP_FOLDER_INPUT, "");
+	type_desktop_folder(&mut session, &project_path);
 	let app = session.app();
 	app.session.close_space(website);
 	app.session.new_space(Some("Storefront".into()));
@@ -317,8 +345,7 @@ fn type_phone_folder(session: &mut Session<Tern>, from: &str, to: &str) {
 
 fn save_phone_folder(session: &mut Session<Tern>) {
 	tap_phone(session, PHONE_FOLDER_DONE);
-	// An acknowledgment can arrive during the tap or on a later daemon wake.
-	// Recognize dismissal without waiting for the exit animation to play.
+	// Confirm dismisses the editor without waiting for the host to reply.
 	expect_node(
 		session,
 		".ps-sheet[aria-hidden='true']:has(#tn-ph-session-folder), #tn-ps-scrim[hidden]",
@@ -415,15 +442,6 @@ fn phone_remote_folder_completion_launch_clear_and_interruption() {
 	expect_draft(&mut session, PHONE_FOLDER_INPUT, &project_path);
 	select_suggestion(&mut session, &project_path, "project a", &archive_path);
 	run(&mut session, "remote state folder-box failed The connection went away");
-	expect_node(&mut session, "#tn-ph-session-folder [role=status]");
-	assert!(
-		session
-			.app()
-			.ui
-			.query_all(PHONE_FOLDER_SUGGESTION)
-			.unwrap()
-			.is_empty()
-	);
 	tap_phone(&mut session, PHONE_FOLDER_DONE);
 	expect_node(&mut session, "#tn-ph-session-folder [role=alert]");
 	expect_draft(&mut session, PHONE_FOLDER_INPUT, &archive_path);

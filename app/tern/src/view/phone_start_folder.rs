@@ -20,7 +20,6 @@ struct Editor {
 	folders:     Option<RemoteChildren>,
 	input:       NodeId,
 	suggestions: NodeId,
-	done:        NodeId,
 }
 
 #[derive(Clone)]
@@ -96,7 +95,7 @@ fn mount(
 		ui.add_class(parts.root, "ph-session-folder-editing");
 	}
 	let remote = target.client().is_some();
-	ui.set_state(editor, Editor { target, folders: None, input, suggestions, done });
+	ui.set_state(editor, Editor { target, folders: None, input, suggestions });
 	ui.on_action::<Pick>(editor, move |doc, Pick(value)| {
 		set_draft(doc, input, value);
 		defer(doc, move |app| refresh_suggestions(app, editor));
@@ -211,32 +210,20 @@ fn check_target(app: &mut Tern, node: NodeId) -> bool {
 	let Some(editor) = app.ui.state::<Editor>(node) else {
 		return false;
 	};
-	let switched = editor.target.host_switched(app);
-	let result = editor.target.check(app);
-	if switched {
-		let saving = editor.target.saving();
+	if editor.target.host_switched(app) {
 		phone_sheet::close(app);
-		if saving && let Err(error) = result {
-			error.show(app);
-		}
 		return false;
 	}
-	let Err(error) = result else {
+	if editor.target.check(&app.session).is_ok() {
 		return true;
-	};
+	}
 	let editor = app
 		.ui
 		.state_mut::<Editor>(node)
 		.expect("open Session folder");
-	let (suggestions, done) = (editor.suggestions, editor.done);
-	let listed = editor.folders.take().is_some();
-	let saving = editor.target.abandon_save();
-	if listed && !saving {
+	let suggestions = editor.suggestions;
+	if editor.folders.take().is_some() {
 		show_suggestions(&mut app.ui, suggestions, &[], Some(Notice::ListingFailed));
-	}
-	if saving {
-		app.ui.remove_attr(done, "disabled");
-		save_error(&mut app.ui, suggestions, error);
 	}
 	false
 }
@@ -247,29 +234,19 @@ fn save_error(doc: &mut Document, suggestions: NodeId, error: Error) {
 }
 
 fn save(app: &mut Tern, node: NodeId) {
-	if app
-		.ui
-		.state::<Editor>(node)
-		.is_some_and(|editor| editor.target.host_switched(app))
-	{
-		check_target(app, node);
-		return;
-	}
-	let Some(mut editor) = app.ui.take_state::<Editor>(node) else {
+	let Some(editor) = app.ui.state::<Editor>(node) else {
 		return;
 	};
-	let result = editor.target.submit(app, editor.input);
-	if matches!(result, Ok(true)) {
+	if editor.target.host_switched(app) {
 		phone_sheet::close(app);
 		return;
 	}
-	if editor.target.saving() {
-		app.ui.set_attr(editor.done, "disabled", true);
+	let value = app.ui.input_value(editor.input);
+	let suggestions = editor.suggestions;
+	match editor.target.submit(&mut app.session, value) {
+		Ok(()) => phone_sheet::close(app),
+		Err(error) => save_error(&mut app.ui, suggestions, error),
 	}
-	if let Err(error) = result {
-		save_error(&mut app.ui, editor.suggestions, error);
-	}
-	app.ui.set_state(node, editor);
 }
 
 fn poll(app: &mut Tern) {
@@ -282,22 +259,6 @@ fn poll(app: &mut Tern) {
 	let Some(mut editor) = app.ui.take_state::<Editor>(node) else {
 		return;
 	};
-	if editor.target.saving() {
-		match editor.target.poll(app, editor.input) {
-			Ok(true) => {
-				phone_sheet::close(app);
-				return;
-			},
-			Err(error) => {
-				editor.folders = None;
-				save_error(&mut app.ui, editor.suggestions, error);
-			},
-			Ok(_) => {},
-		}
-		if !editor.target.saving() {
-			app.ui.remove_attr(editor.done, "disabled");
-		}
-	}
 	poll_suggestions(&mut app.ui, &mut editor);
 	app.ui.set_state(node, editor);
 }

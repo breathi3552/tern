@@ -439,18 +439,6 @@ pub(super) struct HostIds {
 	/// What this window knows of the structure its daemon keeps: the edits
 	/// it publishes go in over that one ([`super::layout_sync`]).
 	pub(super) sync:      super::layout_sync::LayoutSync,
-	/// An explicit folder edit is not visible locally until the daemon keeps it.
-	start_folder:         Option<PendingStartFolder>,
-}
-
-#[derive(Debug)]
-struct PendingStartFolder {
-	request:    u64,
-	id:         u64,
-	key:        String,
-	value:      String,
-	connection: u64,
-	done:       flume::Sender<bool>,
 }
 
 /// A host's plugins: its catalog, lens claims and widgets.
@@ -585,12 +573,7 @@ impl HostLink {
 impl HostIds {
 	/// A block whose next id is `next`, with nothing published yet.
 	fn new(next: u64) -> Self {
-		Self {
-			next,
-			published: String::new(),
-			sync: super::layout_sync::LayoutSync::default(),
-			start_folder: None,
-		}
+		Self { next, published: String::new(), sync: super::layout_sync::LayoutSync::default() }
 	}
 
 	/// Hands out the next id of its block (daemon numbering).
@@ -609,7 +592,6 @@ impl HostIds {
 	/// Its daemon's welcome kept structure `kept` (JSON) for this window,
 	/// which made `own` of it: both are what the daemon holds now.
 	pub(super) fn welcomed(&mut self, kept: String, own: String) {
-		self.cancel_start_folder();
 		self.sync.welcomed(kept.clone(), own);
 		self.published = kept;
 	}
@@ -626,30 +608,16 @@ impl HostIds {
 	/// when another client's came in first, which the window makes its
 	/// edit again over as it takes it), else whole.
 	pub(super) fn publish(&mut self, client: &Client, json: String) {
-		if self.start_folder.is_some() || json == self.published {
+		if json == self.published {
 			return;
 		}
 		if client.swaps_layouts() {
-			self.publish_over(client, json);
+			let request = client.publish_over(self.sync.revision, json.clone());
+			self.sync.sent(request, json.clone());
+			self.published = json;
 		} else {
 			client.publish(json.clone());
 			self.published = json;
-		}
-	}
-
-	/// Sends and records a CAS edit, returning the request to match its answer.
-	fn publish_over(&mut self, client: &Client, json: String) -> u64 {
-		let request = client.publish_over(self.sync.revision, json.clone());
-		self.sync.sent(request, json.clone());
-		self.published = json;
-		request
-	}
-
-	/// Stop waiting when the connection that carried the edit is gone.
-	pub(super) fn cancel_start_folder(&mut self) {
-		if let Some(edit) = self.start_folder.take() {
-			self.sync.cancel(edit.request);
-			self.published.clear();
 		}
 	}
 
@@ -1397,73 +1365,6 @@ pub(super) fn remote_home() -> PathBuf {
 }
 
 impl Session {
-	/// Stages the raw expression in the remote host's native layout. The
-	/// window keeps showing its last confirmed value until the CAS answers.
-	pub(crate) fn publish_session_start_folder(
-		&mut self,
-		id: u64,
-		key: &str,
-		client: &Client,
-		connection: u64,
-		value: String,
-	) -> Option<flume::Receiver<bool>> {
-		let host = host_of(id);
-		let h = self.host(host)?;
-		if on_this_machine(host)
-			|| h.ids.start_folder.is_some()
-			|| h.link.state != HostState::Connected
-			|| h.link.incarnation != connection
-			|| !h.link.client()?.same(client)
-			|| !client.swaps_layouts()
-			|| !self.supports_space_start_folder(host)
-		{
-			return None;
-		}
-		let mut layout = self.structure(host);
-		let space = layout
-			.spaces
-			.iter_mut()
-			.find(|space| space.id == native(id) && space.key == key)?;
-		space.start_folder = (!value.trim().is_empty()).then(|| value.clone());
-		let json = serde_json::to_string(&layout)
-			.inspect_err(|error| tracing::warn!(%error, "cannot publish session start folder"))
-			.ok()?;
-		let host = self.host_mut(host)?;
-		let request = host.ids.publish_over(client, json);
-		let (done, result) = flume::bounded(1);
-		host.ids.start_folder =
-			Some(PendingStartFolder { request, id, key: key.to_owned(), value, connection, done });
-		Some(result)
-	}
-
-	/// Settles the native CAS. A refusal leaves the last confirmed value
-	/// alone; extension of the normal sync resumes for other layout edits.
-	pub(super) fn layout_swapped(
-		&mut self,
-		host: HostId,
-		request: u64,
-		swapped: bool,
-		revision: u64,
-	) {
-		let Some(h) = self.host_mut(host) else {
-			return;
-		};
-		h.ids.sync.answered(request, swapped, revision);
-		let Some(edit) = h.ids.start_folder.take_if(|edit| edit.request == request) else {
-			return;
-		};
-		if !swapped {
-			h.ids.published.clear();
-		}
-		let kept = swapped
-			&& edit.connection == h.link.incarnation
-			&& self
-				.space_of(edit.id)
-				.is_some_and(|space| space.key == edit.key)
-			&& self.set_session_start_folder(edit.id, &edit.value);
-		let _ = edit.done.send(kept);
-	}
-
 	/// Applies host `id`'s link news; true when the link came back on a new
 	/// connection (what the daemon announced meanwhile was lost), not when
 	/// a stalled one answers again.
@@ -1486,9 +1387,6 @@ impl Session {
 		#[cfg(not(desktop))]
 		{
 			host.link.state = link_state(link);
-		}
-		if back || matches!(host.link.state, HostState::Reconnecting { .. } | HostState::Failed(_)) {
-			host.ids.cancel_start_folder();
 		}
 		host.link.hold_input();
 		// The daemon reached again may be another build: git follows it.
