@@ -513,6 +513,11 @@ fn open_phone_folder(session: &mut Session<Tern>, label: &str) {
 	tap_phone(session, ".ph-menu", None);
 	tap_phone(session, ".dw-space:not(.on) .dw-smore", None);
 	tap_phone(session, PHONE_FOLDER_ACTION, Some(label));
+	let ui = &session.app().ui;
+	let input = ui
+		.get_element_by_id("tn-ph-session-folder-input")
+		.expect("folder input");
+	assert_ne!(ui.focused(), Some(input), "opening the editor must not summon the keyboard");
 }
 
 #[track_caller]
