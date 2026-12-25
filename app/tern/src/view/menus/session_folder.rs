@@ -1,4 +1,4 @@
-//! Session identity, host validation, and acknowledged Start folder saves.
+//! Session identity, host connection checks, and acknowledged Start folder saves.
 
 use stencil_i18n::tr;
 use stencil_ui::NodeId;
@@ -6,7 +6,7 @@ use stencil_ui::NodeId;
 use super::Tern;
 use crate::{
 	browse::Source,
-	daemon::client::{Client, Depth, Listing},
+	daemon::client::Client,
 	session::hosts::{HostId, HostState, host_of, on_this_machine},
 };
 
@@ -20,16 +20,15 @@ pub(in crate::view) struct Target {
 }
 
 /// A confirmed draft waiting on the remote host; local saves finish inline.
-enum Save {
-	Validating { value: String, listing: Listing },
-	Publishing { value: String, reply: flume::Receiver<bool> },
+struct Save {
+	value: String,
+	reply: flume::Receiver<bool>,
 }
 
 pub(in crate::view) enum Error {
 	Gone,
 	Disconnected,
 	Unsupported,
-	InvalidFolder,
 	NotSaved,
 }
 
@@ -99,14 +98,6 @@ impl Target {
 		self.pending.is_some()
 	}
 
-	/// A replaced draft cannot publish a validation that finishes later.
-	pub(in crate::view) fn cancel_validation(&mut self) -> bool {
-		self
-			.pending
-			.take_if(|save| matches!(save, Save::Validating { .. }))
-			.is_some()
-	}
-
 	pub(in crate::view) fn abandon_save(&mut self) -> bool {
 		self.pending.take().is_some()
 	}
@@ -118,71 +109,36 @@ impl Target {
 		}
 		self.check(app)?;
 		let value = app.ui.input_value(input).to_owned();
-		let Some((client, _)) = &self.remote else {
+		let Some((client, connection)) = &self.remote else {
 			return app
 				.session
 				.set_session_start_folder(self.id, &value)
 				.then_some(true)
 				.ok_or(Error::Gone);
 		};
-		self.pending = Some(if value.trim().is_empty() {
-			self.publish(app, value)?
-		} else {
-			let listing = client.list_dir(
-				&crate::daemon::wire::Spawn::session_folder_cwd(value.trim()),
-				Depth::Children { hidden: false },
-				true,
-			);
-			Save::Validating { value, listing }
-		});
-		Ok(false)
-	}
-
-	fn publish(&self, app: &mut Tern, value: String) -> Result<Save, Error> {
-		let (client, connection) = self.remote.as_ref().expect("validated on remote");
 		let reply = app
 			.session
 			.publish_session_start_folder(self.id, &self.key, client, *connection, value.clone())
 			.ok_or(Error::NotSaved)?;
-		Ok(Save::Publishing { value, reply })
+		self.pending = Some(Save { value, reply });
+		Ok(false)
 	}
-
 	/// Progress a pending remote save on session/directory wakes.
 	/// `true` means the host confirmed the draft still shown in the editor.
 	pub(in crate::view) fn poll(&mut self, app: &mut Tern, input: NodeId) -> Result<bool, Error> {
 		let Some(save) = self.pending.take() else {
 			return Ok(false);
 		};
-		let same_draft = app.ui.input_value(input) == save.value();
-		if !same_draft && matches!(&save, Save::Validating { .. }) {
-			return Ok(false);
-		}
+		let same_draft = app.ui.input_value(input) == save.value;
 		self.check(app)?;
-		match save {
-			Save::Validating { value, listing } if listing.drain().1 => {
-				if listing.error().is_some() || listing.root().is_none() {
-					return Err(Error::InvalidFolder);
-				}
-				self.pending = Some(self.publish(app, value)?);
+		match save.reply.try_recv() {
+			Ok(true) => Ok(same_draft),
+			Ok(false) => Err(Error::NotSaved),
+			Err(flume::TryRecvError::Disconnected) => Err(Error::Disconnected),
+			Err(flume::TryRecvError::Empty) => {
+				self.pending = Some(save);
+				Ok(false)
 			},
-			validating @ Save::Validating { .. } => self.pending = Some(validating),
-			Save::Publishing { value, reply } => match reply.try_recv() {
-				Ok(true) => return Ok(same_draft),
-				Ok(false) => return Err(Error::NotSaved),
-				Err(flume::TryRecvError::Disconnected) => return Err(Error::Disconnected),
-				Err(flume::TryRecvError::Empty) => {
-					self.pending = Some(Save::Publishing { value, reply });
-				},
-			},
-		}
-		Ok(false)
-	}
-}
-
-impl Save {
-	fn value(&self) -> &str {
-		match self {
-			Self::Validating { value, .. } | Self::Publishing { value, .. } => value,
 		}
 	}
 }
@@ -193,7 +149,6 @@ impl Error {
 			Self::Gone => tr!("stage.session_link.the_session_is_gone"),
 			Self::Disconnected => tr!("cli.session_hosts.the_host_is_not_connected"),
 			Self::Unsupported => tr!("core.menus.session_start_folder_unsupported"),
-			Self::InvalidFolder => tr!("git.dialog.the_folder_does_not_exist"),
 			Self::NotSaved => tr!("core.menus.session_start_folder_not_saved"),
 		}
 	}

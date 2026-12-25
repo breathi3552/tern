@@ -1032,7 +1032,7 @@ impl Spawn {
 		format!("{}{path}", Self::SESSION_FOLDER_PREFIX)
 	}
 
-	/// A tagged directory in a launch or a metadata-only validation request.
+	/// A tagged directory in a launch request.
 	pub(crate) fn session_folder(path: &str) -> Option<&str> {
 		path.strip_prefix(Self::SESSION_FOLDER_PREFIX)
 	}

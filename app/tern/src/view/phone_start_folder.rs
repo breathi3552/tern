@@ -1,5 +1,5 @@
 //! The Session start-folder draft on the phone. The sheet owns the input
-//! and suggestions; the shared target alone validates and saves it.
+//! and suggestions; the shared target checks the connection and saves it.
 
 use stencil_i18n::tr;
 use stencil_ui::{Document, EventKind, Key, NodeId, ui};
@@ -99,11 +99,11 @@ fn mount(
 	ui.set_state(editor, Editor { target, folders: None, input, suggestions, done });
 	ui.on_action::<Pick>(editor, move |doc, Pick(value)| {
 		set_draft(doc, input, value);
-		defer(doc, move |app| draft_changed(app, editor));
+		defer(doc, move |app| refresh_suggestions(app, editor));
 		true
 	});
 	ui.on_event(input, EventKind::Input, move |doc, _| {
-		defer(doc, move |app| draft_changed(app, editor));
+		defer(doc, move |app| refresh_suggestions(app, editor));
 	});
 	ui.on_event(input, EventKind::KeyDown, move |doc, ev| {
 		if ev.key == Some(Key::Enter) && !(ev.mods.primary || ev.mods.secondary || ev.mods.alt) {
@@ -134,16 +134,6 @@ fn set_draft(doc: &mut Document, input: NodeId, value: &str) {
 	doc.set_input_value(input, value);
 	let end = value.chars().count();
 	doc.select_input_range(input, end, end);
-}
-
-fn draft_changed(app: &mut Tern, node: NodeId) {
-	if let Some(editor) = app.ui.state_mut::<Editor>(node)
-		&& editor.target.cancel_validation()
-	{
-		let done = editor.done;
-		app.ui.remove_attr(done, "disabled");
-	}
-	refresh_suggestions(app, node);
 }
 
 fn folder_prefix(value: &str) -> (&str, &str) {

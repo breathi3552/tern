@@ -160,6 +160,10 @@ relative paths from your home there. Enter `~` for that home, even if the
 computer has a different **Global start folder**. Leave the field empty
 to follow that computer's default instead.
 
+Suggestions are optional. You can save a path that doesn't exist yet.
+If the path isn't a directory when Tern opens a new tab there, Tern warns
+you and opens it in your home directory without changing the saved path.
+
 The folder stays with the session across renames and restarts, even if
 you keep the session empty. Restoring a tab doesn't change its directory.
 Deleting the session also removes its start folder setting; a new session
