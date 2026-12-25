@@ -849,6 +849,31 @@
 	}
 }
 
+html.tn-touch:not(.tn-phone) .tn-rename.tn-session-start-folder {
+	--folder-touch-height: max(44px, calc(44px / var(--tn-zoom, 1)));
+	.pp .pp-field {
+		height: var(--folder-touch-height);
+		> div.fld {
+			height: 100%;
+		}
+		input {
+			height: 100%;
+		}
+	}
+	/* Keep a single scroll viewport, with room for five whole touch rows. */
+	.pp.inline .pp-list {
+		max-height: min(calc(5 * var(--folder-touch-height)), 40vh);
+	}
+	.pp-completion .cmpl-list {
+		max-height: none;
+		overflow: visible;
+		padding: 0;
+	}
+	.pp-completion .pp-item {
+		min-height: var(--folder-touch-height);
+	}
+}
+
 /* ---------- image lightbox (lightbox.rs): the image over a dark scrim, a quiet bar on
    top, round side buttons for the images beside it; under menus (95) and toasts. The bar,
    the side buttons and the error follow the font size (view/zoom.rs); the frame the image
