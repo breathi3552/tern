@@ -613,13 +613,13 @@ fn path(
 			inline:      false,
 			// This machine's programs and keys.
 			source:      crate::browse::Source::Local,
-			on_change:   Some(Rc::new(move |app: &mut Tern, text: &str| {
+			on_change:   Rc::new(move |app: &mut Tern, text: &str| {
 				let text = text.to_owned();
 				super::with_model(&app.ui, prefs, |m| {
 					set(&mut m.settings, text);
 				});
 				save_soon::<TernPrefsModel>(&mut app.ui, prefs, At::Client);
-			})),
+			}),
 		};
 		super::mount_path(app, ctl, &opts);
 	});

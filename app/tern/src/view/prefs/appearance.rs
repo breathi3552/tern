@@ -515,7 +515,7 @@ fn background_picker(app: &mut Tern, prefs: kit::Prefs, ctl: NodeId, path: Strin
 		kind:        pathpick::Kind::File,
 		inline:      false,
 		source:      crate::browse::Source::Local,
-		on_change:   Some(std::rc::Rc::new(move |app, text| {
+		on_change:   std::rc::Rc::new(move |app, text| {
 			pathpick::cancel_local(&mut app.ui, prefs.root());
 			let changed = super::with_model(&app.ui, prefs, |m| {
 				m.settings
@@ -527,7 +527,7 @@ fn background_picker(app: &mut Tern, prefs: kit::Prefs, ctl: NodeId, path: Strin
 			});
 			app.ui.set_attr(apply, "hidden", !changed);
 			app.ui.set_attr(clear, "hidden", changed || empty);
-		})),
+		}),
 	};
 	let input = super::mount_path(app, ctl, &opts);
 	let doc = &mut app.ui;
