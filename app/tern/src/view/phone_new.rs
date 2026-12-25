@@ -82,19 +82,21 @@ fn show(app: &mut Tern, in_tab: bool) {
 	);
 }
 
+/// The folder shown in the sheet: the chosen one, else the focused pane's.
+fn folder(app: &Tern) -> PathBuf {
+	app.phone_ui
+		.bar
+		.new
+		.dir
+		.clone()
+		.unwrap_or_else(|| app.session.start_dir())
+}
+
 /// Only the scope bar changes when a folder or landing place is chosen.
 fn scope_bar(app: &mut Tern) {
 	let page = app.phone_ui.bar.new.page;
 	let in_tab = app.phone_ui.bar.new.in_tab;
-	// Show the focused directory by default without making it an explicit
-	// choice.
-	let dir = app
-		.phone_ui
-		.bar
-		.new
-		.dir
-		.as_deref()
-		.map_or_else(|| display_path(&app.session.start_dir()), display_path);
+	let dir = display_path(&folder(app));
 	let ui = &mut app.ui;
 	let (new_tab, here) = (tr!("phone.new.new_tab"), tr!("phone.new.in_tab"));
 	let (now, next, place_icon) = if in_tab {
@@ -265,15 +267,14 @@ fn pick_folder(app: &mut Tern) {
 			dirs.push(pane.dir.path.clone());
 		}
 	}
-	let chosen = app.phone_ui.bar.new.dir.as_deref().unwrap_or(&here);
-	let selected = dirs.iter().position(|dir| dir == chosen);
+	let chosen = folder(app);
 	phone_sheet::push(app, tr!("phone.new.start_in"), move |app, page| {
 		let ui = &mut app.ui;
 		let group = phone_sheet::group(ui, page, &tr!("phone.new.folders"));
-		for (index, dir) in dirs.into_iter().enumerate() {
+		for dir in dirs {
 			let label = display_path(&dir);
 			let mut row = Row::new(label).icon(Icon::Folder);
-			if Some(index) == selected {
+			if dir == chosen {
 				row = row.value("✓");
 			}
 			row.on_click(move |doc| {
