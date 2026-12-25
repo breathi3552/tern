@@ -511,7 +511,6 @@ fn background_picker(app: &mut Tern, prefs: kit::Prefs, ctl: NodeId, path: Strin
 	let opts = pathpick::Opts {
 		value:       &path,
 		placeholder: "~/Pictures/",
-		caption:     None,
 		kind:        pathpick::Kind::File,
 		inline:      false,
 		source:      crate::browse::Source::Local,

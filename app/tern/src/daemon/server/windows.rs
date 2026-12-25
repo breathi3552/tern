@@ -330,20 +330,19 @@ pub(super) fn keeps_sessions(layout: &str) -> bool {
 fn restore_legacy_folders(kept: &str, incoming: &str) -> Option<String> {
 	use serde_json::Value;
 
+	fn identity(space: &Value) -> Option<(u64, &str)> {
+		let key = space["key"].as_str()?;
+		(!key.is_empty()).then_some((space["id"].as_u64()?, key))
+	}
+
 	if !kept.contains("\"start_folder\"") {
 		return None;
 	}
 	let kept: Value = serde_json::from_str(kept).ok()?;
-	let identity = |space: &Value| -> Option<u64> { space.get("id")?.as_u64() };
-	let folders: HashMap<_, _> = kept
-		.get("spaces")?
-		.as_array()?
+	let spaces = kept["spaces"].as_array()?;
+	let folders: HashMap<_, _> = spaces
 		.iter()
-		.filter_map(|space| {
-			let key = space.get("key")?.as_str().filter(|key| !key.is_empty())?;
-			let folder = space.get("start_folder")?.as_str()?;
-			Some(((identity(space)?, key), folder))
-		})
+		.filter_map(|space| Some((identity(space)?, space["start_folder"].as_str()?)))
 		.collect();
 	if folders.is_empty() {
 		return None;
@@ -351,10 +350,7 @@ fn restore_legacy_folders(kept: &str, incoming: &str) -> Option<String> {
 	let mut layout: Value = serde_json::from_str(incoming).ok()?;
 	let mut changed = false;
 	for space in layout.get_mut("spaces")?.as_array_mut()? {
-		let folder = identity(space)
-			.zip(space.get("key").and_then(Value::as_str))
-			.and_then(|id| folders.get(&id));
-		if let Some(&folder) = folder
+		if let Some(&folder) = identity(space).and_then(|id| folders.get(&id))
 			&& space.get("start_folder").and_then(Value::as_str) != Some(folder)
 		{
 			space["start_folder"] = Value::String(folder.to_owned());

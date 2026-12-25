@@ -17,7 +17,7 @@ use std::collections::{HashSet, VecDeque};
 
 use serde::Serialize;
 
-use super::attach::{SavedSpace, SavedTab, Structure};
+use super::attach::{SavedTab, Structure};
 use crate::layout::{Axis, Dir, Node, Sheet, Split};
 
 /// What a window knows of the structure its daemon keeps for it.
@@ -134,22 +134,19 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 		match (theirs.spaces.iter().position(|s| s.id == space.id), was) {
 			(Some(at), Some(was)) => {
 				let saved = &mut theirs.spaces[at];
-				if saved.start_folder == was.start_folder {
-					// Only the window changed it.
-					if same(was, saved) {
-						*saved = space.clone();
-					}
-				} else if space.start_folder == was.start_folder
+				// A folder save may have reached the daemon before its reply
+				// was lost. Compare the ordinary layout edit without that
+				// separately saved value, then keep the daemon's folder.
+				let folder = (saved.start_folder != was.start_folder
+					&& space.start_folder == was.start_folder
 					&& !was.key.is_empty()
 					&& space.key == was.key
-					&& saved.key == was.key
-					&& same_except_start_folder(was, saved)
-				{
-					// A folder save can have reached the daemon before its
-					// acknowledgement was lost. Keep the returned folder
-					// independently of the window's ordinary layout edit.
-					let folder = saved.start_folder.take();
+					&& saved.key == was.key)
+					.then(|| std::mem::replace(&mut saved.start_folder, was.start_folder.clone()));
+				if same(was, saved) {
 					*saved = space.clone();
+				}
+				if let Some(folder) = folder {
 					saved.start_folder = folder;
 				}
 			},
@@ -233,16 +230,6 @@ fn same(a: &impl Serialize, b: &impl Serialize) -> bool {
 		(Ok(a), Ok(b)) => a == b,
 		_ => false,
 	}
-}
-
-/// Whether two sessions differ only in the independently saved folder.
-fn same_except_start_folder(a: &SavedSpace, b: &SavedSpace) -> bool {
-	let without_folder = |space: &SavedSpace| {
-		let mut value = serde_json::to_value(space).ok()?;
-		value.as_object_mut()?.remove("start_folder");
-		Some(value)
-	};
-	matches!((without_folder(a), without_folder(b)), (Some(a), Some(b)) if a == b)
 }
 
 /// Tab `tab`'s blocks: its split tree's in reading order, then the

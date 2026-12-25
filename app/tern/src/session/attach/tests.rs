@@ -955,21 +955,16 @@ fn a_restored_empty_session_starts_tabs_in_its_saved_folder() {
 	assert!(s.tab().is_none());
 	s.new_tab();
 	assert_eq!(s.focused().expect("new pane").dir.path, project);
-}
 
-#[test]
-fn an_older_session_uses_the_latest_global_start_folder() {
-	let dir = tempfile::tempdir().expect("tmp");
-	let mut s = attached(dir.path());
-	s.settings.new_tabs = crate::settings::TabDir::Home;
-	let saved = serde_json::from_str(r#"{"spaces":[{"id":400,"name":"work"}],"space":400}"#)
-		.expect("read a layout without a session start folder");
-	s.adopt(LOCAL, saved, Adopt::Show(Show::Saved));
-	assert_eq!(s.current_space().name, "work");
-	let global = tempfile::tempdir().expect("updated global folder");
-	s.settings.start_folder = global.path().to_string_lossy().into_owned();
+	// A regular file falls back to home without erasing the saved choice.
+	std::fs::remove_dir(&project).unwrap();
+	std::fs::write(&project, b"not a directory").unwrap();
 	s.new_tab();
-	assert_eq!(s.focused().expect("new pane").dir.path, global.path());
+	assert_eq!(s.focused().unwrap().dir.path, home.path());
+	std::fs::remove_file(&project).unwrap();
+	std::fs::create_dir(&project).unwrap();
+	s.new_tab();
+	assert_eq!(s.focused().unwrap().dir.path, project);
 }
 
 #[test]

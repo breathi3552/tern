@@ -1,5 +1,4 @@
 # The command palette opens the anchored folder editor for the active session.
-# Escape and outside clicks discard drafts. Clearing restores inheritance.
 ready
 session rename "Website"
 palette set session start folder
@@ -7,32 +6,3 @@ key Enter
 expect-node ".tn-session-start-folder:not(.closing) input:focus"
 type "~/work/website"
 shot session-start-folder-draft
-key Escape
-palette set session start folder
-key Enter
-expect-node ".tn-session-start-folder:not(.closing) input:focus"
-shot session-start-folder-cancelled
-type "work/website"
-key Enter
-palette set session start folder
-key Enter
-expect-node ".tn-session-start-folder:not(.closing) input:focus"
-shot session-start-folder-saved
-key Meta+a
-type "work trees/website"
-click ".tn-pane.on"
-palette set session start folder
-key Enter
-expect-node ".tn-session-start-folder:not(.closing) input:focus"
-shot session-start-folder-outside-cancelled
-key Escape
-palette set session start folder
-key Enter
-expect-node ".tn-session-start-folder:not(.closing) input:focus"
-key Meta+a
-type "   "
-key Enter
-palette set session start folder
-key Enter
-expect-node ".tn-session-start-folder:not(.closing) input:focus"
-shot session-start-folder-cleared

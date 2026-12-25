@@ -1473,20 +1473,17 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 		return;
 	}
 	let row = |command: Command| {
-		let mut item = MenuItem::new(command.label_in(app)).sub(keycaps(command));
-		item.lead = Some(MenuChild::new(move |doc, parent| {
-			let glyph = stencil_icons::IconHandle::mount(command.icon(), doc, parent);
-			doc.set_attr(glyph.root, "data-command", command.id());
-		}));
-		item
+		MenuItem::new(command.label_in(app))
+			.lead(command.icon())
+			.sub(keycaps(command))
 	};
-	let mut items = vec![row(Command::RenameSession).on_click(move |doc: &mut Document| {
-		super::defer(doc, move |app| rename_session(app, space, head));
-	})];
-	items.push(row(Command::SetSessionStartFolder).on_click(move |doc: &mut Document| {
-		super::defer(doc, move |app| edit_session_start_folder(app, space, head));
-	}));
-	items.extend([
+	let items = vec![
+		row(Command::RenameSession).on_click(move |doc: &mut Document| {
+			super::defer(doc, move |app| rename_session(app, space, head));
+		}),
+		row(Command::SetSessionStartFolder).on_click(move |doc: &mut Document| {
+			super::defer(doc, move |app| edit_session_start_folder(app, space, head));
+		}),
 		row(Command::NewTab).on_click(move |doc: &mut Document| {
 			super::defer(doc, move |app| {
 				if space != app.session.space {
@@ -1504,7 +1501,7 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 				guard::close(app, guard::Target::Space(space));
 			});
 		}),
-	]);
+	];
 	open_at(app, x, y, items);
 }
 
@@ -1921,10 +1918,9 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		<div class="pop tn-rename tn-session-start-folder" role="dialog" aria-label={title.as_ref()}/>
 	);
 	ui.attach_component_sheets(pop, stencil_kit::POPUP_HOST, &[super::git::DIALOG]);
-	let picker = pathpick::mount_expression(app, pop, &pathpick::Opts {
+	let picker = pathpick::mount_expression(app, pop, &name, &pathpick::Opts {
 		value:       &value,
 		placeholder: &label,
-		caption:     Some(&name),
 		kind:        pathpick::Kind::Dir,
 		inline:      true,
 		source:      target.source(),

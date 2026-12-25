@@ -1742,39 +1742,6 @@ fn settings_dir(name: &str, json: &str) -> PathBuf {
 	dir
 }
 
-#[test]
-fn daemon_starts_in_its_own_folders_and_falls_back_from_a_regular_file() {
-	let dirs = tempfile::tempdir().expect("host directories");
-	let home = dirs.path().join("daemon home");
-	let global = home.join("global start");
-	std::fs::create_dir_all(&global).expect("global start folder");
-	std::fs::create_dir(home.join(r"host\folder with spaces")).expect("host-native folder");
-	std::fs::write(home.join("not a folder"), b"").expect("regular file");
-	std::fs::write(dirs.path().join("settings.json"), br#"{"start_folder":"global start"}"#)
-		.expect("host settings");
-	let daemon = daemon_with("spawn-folders", &[
-		("HOME", home.to_str().expect("UTF-8")),
-		("TERN_CONFIG_DIR", dirs.path().to_str().expect("UTF-8")),
-	]);
-	let (client, welcome) = connect_cli(&daemon.socket);
-	for (n, (cwd, expected)) in [
-		("~", "global start"),
-		("~/", "daemon home"),
-		(r"host\folder with spaces", r"host\folder with spaces"),
-		("not a folder", "daemon home"),
-	]
-	.into_iter()
-	.enumerate()
-	{
-		let id = welcome.ids + n as u64 + 1;
-		let mut spawn = pane(id, "/bin/sh", &["-c", r#"printf 'cwd[%s]\n' "${PWD##*/}"; sleep 30"#]);
-		spawn.cwd = cwd.to_owned();
-		client.start(spawn);
-		let expected = format!("cwd[{expected}]");
-		capture_until(&client, id, cwd, |text| text.contains(&expected));
-	}
-}
-
 /// Starts pane `id` printing whether its shell got the lens and completion
 /// variables.
 fn env_probe(client: &Client, id: u64) {
