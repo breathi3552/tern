@@ -1,4 +1,4 @@
-//! Session identity and host connection checks for Start folder editing.
+//! Shared Session Start folder editing for the desktop and phone.
 
 use stencil_i18n::tr;
 use stencil_ui::{EventKind, Key, NodeId};
@@ -17,79 +17,58 @@ use crate::{
 	},
 };
 
-/// The exact Session and host connection an editor opened for.
-pub(in crate::view) struct Target {
-	id:          u64,
-	key:         String,
-	opened_host: HostId,
-	connection:  Option<u64>,
-}
-
 pub(in crate::view) enum Error {
 	Gone,
 	Disconnected,
 	Unsupported,
 }
 
-impl Target {
-	/// Captures the real remote host, never substituting the local filesystem.
-	pub(in crate::view) fn capture(app: &Tern, id: u64) -> Result<(Self, String, String), Error> {
-		let space = app.session.space_of(id).ok_or(Error::Gone)?;
-		let host = host_of(id);
-		let connection = if on_this_machine(host) {
-			None
-		} else {
-			let generation = Self::connection(&app.session, host)?;
-			if !app.session.supports_space_start_folder(host) {
-				return Err(Error::Unsupported);
-			}
-			Some(generation)
-		};
-		let target =
-			Self { id, key: space.key.clone(), opened_host: app.session.current_host(), connection };
-		Ok((target, space.name.clone(), space.start_folder.clone().unwrap_or_default()))
-	}
-
-	pub(in crate::view) fn source(&self, session: &Session) -> Source {
-		session.source_on(host_of(self.id))
-	}
-
-	fn connection(session: &Session, host: HostId) -> Result<u64, Error> {
-		session
-			.host(host)
-			.filter(|h| h.link.state == HostState::Connected && h.link.client().is_some())
-			.map(|h| h.link.incarnation)
-			.ok_or(Error::Disconnected)
-	}
-
-	/// Rechecks the captured Session and host before browsing or saving.
-	fn check(&self, session: &Session) -> Result<(), Error> {
-		let space = session.space_of(self.id).ok_or(Error::Gone)?;
-		if space.key != self.key {
-			return Err(Error::Gone);
+/// Gets the draft and its filesystem before opening the editor.
+pub(in crate::view) fn draft(app: &Tern, id: u64) -> Result<(String, String, Source), Error> {
+	let space = app.session.space_of(id).ok_or(Error::Gone)?;
+	let host = host_of(id);
+	let source = if on_this_machine(host) {
+		Source::Local
+	} else {
+		let client = connected_client(&app.session, host).ok_or(Error::Disconnected)?;
+		if !app.session.supports_space_start_folder(host) {
+			return Err(Error::Unsupported);
 		}
-		if let Some(opened) = self.connection
-			&& Self::connection(session, host_of(self.id))? != opened
-		{
-			return Err(Error::Disconnected);
-		}
-		Ok(())
-	}
+		Source::Remote(client.clone())
+	};
+	Ok((space.name.clone(), space.start_folder.clone().unwrap_or_default(), source))
+}
 
-	/// Both surfaces own the same draft. Only dismissal and errors differ.
+fn connected_client(session: &Session, host: HostId) -> Option<&crate::daemon::client::Client> {
+	session
+		.host(host)
+		.filter(|h| h.link.state == HostState::Connected)?
+		.link
+		.client()
+}
+
+pub(in crate::view) struct Editor {
+	id:                u64,
+	pub(super) picker: Picker,
+	phone:             bool,
+}
+
+impl Editor {
+	/// Both surfaces own the same draft. Only dismissal differs.
 	pub(in crate::view) fn bind(
-		self,
 		app: &mut Tern,
+		id: u64,
 		owner: NodeId,
 		picker: Picker,
-		sheet: Option<NodeId>,
+		phone: bool,
 	) {
 		let input = picker.input;
-		app.ui
-			.set_state(owner, Editor { target: self, picker, sheet });
-		app.subscribe_tracked(owner, &[Capability::Browse, Capability::Session], move |app| {
-			view::defer_tracked(&mut app.ui, move |app| Editor::sync(app, owner));
-		});
+		app.ui.set_state(owner, Self { id, picker, phone });
+		if !on_this_machine(host_of(id)) {
+			app.subscribe_tracked(owner, &[Capability::Browse, Capability::Session], move |app| {
+				view::defer_tracked(&mut app.ui, move |app| Self::sync_browse(app, owner));
+			});
+		}
 		// Let the picker handle Enter on a highlighted completion first.
 		app.ui.on_event(owner, EventKind::KeyDown, move |doc, ev| {
 			if ev.target == input
@@ -102,35 +81,15 @@ impl Target {
 			}
 		});
 	}
-}
 
-pub(in crate::view) struct Editor {
-	target:            Target,
-	pub(super) picker: Picker,
-	/// Suggestion rows of a phone sheet, or None for a desktop popup.
-	sheet:             Option<NodeId>,
-}
-
-impl Editor {
-	fn close(app: &mut Tern, owner: NodeId, sheet: Option<NodeId>) {
-		if sheet.is_some() {
-			view::phone_sheet::close(app);
-		} else {
-			super::cancel_editor(app, owner);
-		}
-	}
-
-	pub(in crate::view) fn sync(app: &mut Tern, owner: NodeId) {
+	pub(in crate::view) fn sync_browse(app: &mut Tern, owner: NodeId) {
 		let Some(editor) = app.ui.state::<Self>(owner) else {
 			return;
 		};
-		let picker = editor.picker;
-		if editor.target.opened_host != app.session.current_host() {
-			Self::close(app, owner, editor.sheet);
-		} else if editor.target.check(&app.session).is_err() {
-			pathpick::invalidate_remote(&mut app.ui, picker);
-		} else {
-			pathpick::poll_picker(&mut app.ui, picker);
+		let host = host_of(editor.id);
+		if !on_this_machine(host) {
+			let picker = editor.picker;
+			pathpick::poll_remote(&mut app.ui, picker, connected_client(&app.session, host));
 		}
 	}
 
@@ -138,36 +97,24 @@ impl Editor {
 		let Some(editor) = app.ui.state::<Self>(owner) else {
 			return;
 		};
-		let sheet = editor.sheet;
-		if editor.target.opened_host == app.session.current_host() {
-			let value = app.ui.input_value(editor.picker.input);
-			let result = editor.target.check(&app.session).and_then(|()| {
-				app.session
-					.set_session_start_folder(editor.target.id, value)
-					.then_some(())
-					.ok_or(Error::Unsupported)
-			});
-			if let Err(error) = result {
-				return match sheet {
-					Some(rows) => view::phone_start_folder::save_error(&mut app.ui, rows, error),
-					None => error.show(app),
-				};
-			}
+		let value = app.ui.input_value(editor.picker.input);
+		let (id, phone) = (editor.id, editor.phone);
+		app.session.set_session_start_folder(id, value);
+		if phone {
+			view::phone_sheet::close(app);
+		} else {
+			super::cancel_editor(app, owner);
 		}
-		Self::close(app, owner, sheet);
 	}
 }
 
 impl Error {
-	pub(in crate::view) fn message(self) -> std::borrow::Cow<'static, str> {
-		match self {
-			Self::Gone => tr!("stage.session_link.the_session_is_gone"),
+	pub(in crate::view) fn show(self, app: &mut Tern) {
+		let message = match self {
+			Self::Gone => return,
 			Self::Disconnected => tr!("cli.session_hosts.the_host_is_not_connected"),
 			Self::Unsupported => tr!("core.menus.session_start_folder_unsupported"),
-		}
-	}
-
-	pub(in crate::view) fn show(self, app: &mut Tern) {
-		stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &self.message(), "");
+		};
+		stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &message, "");
 	}
 }

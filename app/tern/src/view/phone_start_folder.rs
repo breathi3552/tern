@@ -1,5 +1,5 @@
 //! The Session start-folder draft on the phone. The sheet owns the input
-//! and suggestions; the shared target checks the connection and saves it.
+//! and suggestions; the shared editor saves the draft by Session ID.
 
 use stencil_i18n::tr;
 use stencil_ui::{Document, NodeId, ui};
@@ -8,7 +8,7 @@ use tern_icons::Icon;
 use super::{
 	Tern, defer,
 	git::pathpick,
-	menus::session_folder::{Editor, Error, Target},
+	menus::session_folder::{self, Editor},
 	phone_sheet::{self, Dismiss, Parts, Spec},
 };
 
@@ -17,7 +17,7 @@ struct Pick(String);
 
 /// The palette uses the same editor without an underlying action page.
 pub(super) fn open(app: &mut Tern, id: u64) {
-	let (target, name, value) = match Target::capture(app, id) {
+	let (name, value, source) = match session_folder::draft(app, id) {
 		Ok(draft) => draft,
 		Err(error) => return error.show(app),
 	};
@@ -26,18 +26,18 @@ pub(super) fn open(app: &mut Tern, id: u64) {
 		Spec::new(name)
 			.dismiss(Dismiss::Cancel)
 			.at(phone_sheet::Detent::Medium),
-		move |app, parts| mount(app, parts, parts.page, None, target, &value),
+		move |app, parts| mount(app, parts, parts.page, None, id, &value, source),
 	);
 }
 
 /// Back from the drawer's editor returns to the Session actions.
 pub(super) fn push(app: &mut Tern, id: u64, parts: Parts, opener: NodeId) {
-	let (target, name, value) = match Target::capture(app, id) {
+	let (name, value, source) = match session_folder::draft(app, id) {
 		Ok(draft) => draft,
 		Err(error) => return error.show(app),
 	};
 	phone_sheet::push(app, name, move |app, page| {
-		mount(app, parts, page, Some(opener), target, &value);
+		mount(app, parts, page, Some(opener), id, &value, source);
 	});
 }
 
@@ -46,8 +46,9 @@ fn mount(
 	parts: Parts,
 	page: NodeId,
 	opener: Option<NodeId>,
-	target: Target,
+	id: u64,
 	value: &str,
+	source: crate::browse::Source,
 ) {
 	let ui = &mut app.ui;
 	let mut input = NodeId::default();
@@ -74,13 +75,15 @@ fn mount(
 	if opener.is_some() {
 		ui.add_class(parts.root, "ph-session-folder-editing");
 	}
-	let source = target.source(&app.session);
 	let picker = pathpick::mount_suggestions(app, input, suggestions, value, source, show_listing);
-	target.bind(app, editor, picker, Some(suggestions));
+	Editor::bind(app, id, editor, picker, true);
 	let ui = &mut app.ui;
 	ui.on_action::<Pick>(editor, move |doc, Pick(value)| {
 		let value = value.clone();
-		defer(doc, move |app| pathpick::choose_suggestion(app, input, &value));
+		defer(doc, move |app| {
+			Editor::sync_browse(app, editor);
+			pathpick::choose_suggestion(app, input, &value);
+		});
 		true
 	});
 	phone_sheet::on_leave(app, move |app| {
@@ -98,20 +101,11 @@ fn mount(
 }
 
 fn show_listing(doc: &mut Document, suggestions: NodeId, paths: &[String], failed: bool) {
-	let message = failed.then(|| ("status", tr!("stage.picker.could_not_list_the_folder")));
-	show_suggestions(doc, suggestions, paths, message);
-}
-
-fn show_suggestions(
-	doc: &mut Document,
-	suggestions: NodeId,
-	paths: &[String],
-	message: Option<(&'static str, std::borrow::Cow<'static, str>)>,
-) {
+	let note = failed.then(|| tr!("stage.picker.could_not_list_the_folder"));
 	ui!(patch doc, suggestions =>
 		<div>
-			if let Some((role, text)) = message {
-				<p class="ps-note" role={role}>{text}</p>
+			if let Some(text) = note {
+				<p class="ps-note" role="status">{text}</p>
 			}
 			if !paths.is_empty() {
 				<h3 class="ps-section" id="tn-ph-session-folder-suggestions">{tr!("phone.start_folder.suggestions")}</h3>
@@ -129,14 +123,9 @@ fn show_suggestions(
 	);
 }
 
-/// Host switches render even when no outstanding request can wake the sheet.
-pub(super) fn sync_target(app: &mut Tern) {
+/// Full renders can show a disconnected host even without a browse wake.
+pub(super) fn sync_browse(app: &mut Tern) {
 	if let Some(node) = app.ui.get_element_by_id("tn-ph-session-folder") {
-		Editor::sync(app, node);
+		Editor::sync_browse(app, node);
 	}
-}
-
-// A toast here would cover the disconnected host's Retry action.
-pub(super) fn save_error(doc: &mut Document, suggestions: NodeId, error: Error) {
-	show_suggestions(doc, suggestions, &[], Some(("alert", error.message())));
 }

@@ -617,8 +617,7 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Settles the listing of a mounted picker owned by another surface.
-pub(in crate::view) fn poll_picker(doc: &mut Document, Picker { input }: Picker) {
+fn poll_picker(doc: &mut Document, Picker { input }: Picker) {
 	let Some(pending) = doc
 		.state_mut::<Listing>(input)
 		.and_then(|p| p.pending.as_mut())
@@ -650,8 +649,19 @@ pub(in crate::view) fn poll_picker(doc: &mut Document, Picker { input }: Picker)
 	doc.set_state(input, picker);
 }
 
-/// Drops suggestions and in-flight results from a no-longer-current host.
-pub(in crate::view) fn invalidate_remote(doc: &mut Document, picker: Picker) {
+/// Settles only results from the live connection that issued the request.
+pub(in crate::view) fn poll_remote(
+	doc: &mut Document,
+	picker: Picker,
+	current: Option<&crate::daemon::client::Client>,
+) {
+	let Some(listing) = doc.state::<Listing>(picker.input) else {
+		return;
+	};
+	if matches!(&listing.source, Source::Remote(client) if current.is_some_and(|c| client.same(c))) {
+		return poll_picker(doc, picker);
+	}
+
 	let input = picker.input;
 	doc.with_node_state(input, |doc, picker: &mut Listing| {
 		picker.held = false;
