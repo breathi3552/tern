@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Session start folder**: choose Set session start folder… to override the computer’s Start folder for a session without changing how tabs and splits inherit directories
+- **Session start folder**: give a session its own folder to use instead of the computer’s Global start folder.
 
 ## 1.0.4
 

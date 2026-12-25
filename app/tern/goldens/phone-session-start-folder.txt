@@ -9,6 +9,7 @@ click .ph-menu
 wait 500
 click .dw-smore
 wait 500
+shot phone-folders
 click "[data-key='set-session-start-folder']"
 wait 500
 expect-node "#tn-ph-session-folder-input"
