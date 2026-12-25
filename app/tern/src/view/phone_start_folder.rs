@@ -7,7 +7,7 @@ use tern_icons::Icon;
 
 use super::{
 	Tern, defer,
-	menus::session_folder::{Error, Save, Target},
+	menus::session_folder::{Error, Target},
 	phone_sheet::{self, Dismiss, Parts, Spec},
 	services::{Capability, after_views},
 };
@@ -18,7 +18,6 @@ const FOLDERS: usize = 8;
 struct Editor {
 	target:      Target,
 	folders:     Option<RemoteFolders>,
-	pending:     Option<Save>,
 	input:       NodeId,
 	suggestions: NodeId,
 	done:        NodeId,
@@ -118,7 +117,7 @@ fn mount(
 		ui.add_class(parts.root, "ph-session-folder-editing");
 	}
 	let remote = target.client().is_some();
-	ui.set_state(editor, Editor { target, folders: None, pending: None, input, suggestions, done });
+	ui.set_state(editor, Editor { target, folders: None, input, suggestions, done });
 	ui.on_action::<Pick>(editor, move |doc, Pick(value)| {
 		set_draft(doc, input, value);
 		defer(doc, move |app| draft_changed(app, editor));
@@ -160,7 +159,7 @@ fn set_draft(doc: &mut Document, input: NodeId, value: &str) {
 
 fn draft_changed(app: &mut Tern, node: NodeId) {
 	if let Some(editor) = app.ui.state_mut::<Editor>(node)
-		&& Save::cancel_validation(&mut editor.pending)
+		&& editor.target.cancel_validation()
 	{
 		let done = editor.done;
 		app.ui.remove_attr(done, "disabled");
@@ -267,7 +266,7 @@ fn check_target(app: &mut Tern, node: NodeId) -> bool {
 	let switched = editor.target.host_switched(app);
 	let result = editor.target.check(app);
 	if switched {
-		let saving = editor.pending.is_some();
+		let saving = editor.target.saving();
 		phone_sheet::close(app);
 		if saving && let Err(error) = result {
 			error.show(app);
@@ -283,7 +282,7 @@ fn check_target(app: &mut Tern, node: NodeId) -> bool {
 		.expect("open Session folder");
 	let (suggestions, done) = (editor.suggestions, editor.done);
 	let listed = editor.folders.take().is_some();
-	let saving = editor.pending.take().is_some();
+	let saving = editor.target.abandon_save();
 	if listed && !saving {
 		show_suggestions(&mut app.ui, suggestions, &[], Some(Notice::ListingFailed));
 	}
@@ -311,24 +310,18 @@ fn save(app: &mut Tern, node: NodeId) {
 	let Some(mut editor) = app.ui.take_state::<Editor>(node) else {
 		return;
 	};
-	if editor.pending.is_some() {
-		app.ui.set_state(node, editor);
+	let result = editor.target.submit(app, editor.input);
+	if matches!(result, Ok(true)) {
+		phone_sheet::close(app);
 		return;
 	}
-	let draft = app.ui.input_value(editor.input).to_owned();
-	match editor.target.save(app, &draft) {
-		Ok(None) => phone_sheet::close(app),
-		Ok(Some(pending)) => {
-			app.ui.set_attr(editor.done, "disabled", true);
-			editor.pending = Some(pending);
-			app.ui.set_state(node, editor);
-		},
-		Err(error) => {
-			let suggestions = editor.suggestions;
-			app.ui.set_state(node, editor);
-			save_error(&mut app.ui, suggestions, error);
-		},
+	if editor.target.saving() {
+		app.ui.set_attr(editor.done, "disabled", true);
 	}
+	if let Err(error) = result {
+		save_error(&mut app.ui, editor.suggestions, error);
+	}
+	app.ui.set_state(node, editor);
 }
 
 fn poll(app: &mut Tern) {
@@ -341,9 +334,8 @@ fn poll(app: &mut Tern) {
 	let Some(mut editor) = app.ui.take_state::<Editor>(node) else {
 		return;
 	};
-	if let Some(pending) = &editor.pending {
-		let same_draft = app.ui.input_value(editor.input) == pending.value();
-		match editor.target.poll(app, &mut editor.pending, same_draft) {
+	if editor.target.saving() {
+		match editor.target.poll(app, editor.input) {
 			Ok(true) => {
 				phone_sheet::close(app);
 				return;
@@ -354,7 +346,7 @@ fn poll(app: &mut Tern) {
 			},
 			Ok(_) => {},
 		}
-		if editor.pending.is_none() {
+		if !editor.target.saving() {
 			app.ui.remove_attr(editor.done, "disabled");
 		}
 	}

@@ -1,6 +1,7 @@
 //! Session identity, host validation, and acknowledged Start folder saves.
 
 use stencil_i18n::tr;
+use stencil_ui::NodeId;
 
 use super::Tern;
 use crate::{
@@ -15,10 +16,11 @@ pub(in crate::view) struct Target {
 	key:         String,
 	opened_host: HostId,
 	remote:      Option<(Client, u64)>,
+	pending:     Option<Save>,
 }
 
 /// A confirmed draft waiting on the remote host; local saves finish inline.
-pub(in crate::view) enum Save {
+enum Save {
 	Validating { value: String, listing: Listing },
 	Publishing { value: String, reply: flume::Receiver<bool> },
 }
@@ -41,7 +43,13 @@ impl Target {
 			let (client, connection) = Self::connected(app, id)?;
 			Some((client.clone(), connection))
 		};
-		Ok(Self { id, key: space.key.clone(), opened_host: app.session.current_host(), remote })
+		Ok(Self {
+			id,
+			key: space.key.clone(),
+			opened_host: app.session.current_host(),
+			remote,
+			pending: None,
+		})
 	}
 
 	pub(in crate::view) fn host_switched(&self, app: &Tern) -> bool {
@@ -87,22 +95,47 @@ impl Target {
 		Ok(())
 	}
 
-	/// Validate remotely before sending a save. An empty draft clears the
-	/// raw override and needs only the layout acknowledgment.
-	pub(in crate::view) fn save(&self, app: &mut Tern, value: &str) -> Result<Option<Save>, Error> {
+	pub(in crate::view) fn saving(&self) -> bool {
+		self.pending.is_some()
+	}
+
+	/// A replaced draft cannot publish a validation that finishes later.
+	pub(in crate::view) fn cancel_validation(&mut self) -> bool {
+		self
+			.pending
+			.take_if(|save| matches!(save, Save::Validating { .. }))
+			.is_some()
+	}
+
+	pub(in crate::view) fn abandon_save(&mut self) -> bool {
+		self.pending.take().is_some()
+	}
+
+	/// `true` means the draft was saved inline. Remote saves finish on a wake.
+	pub(in crate::view) fn submit(&mut self, app: &mut Tern, input: NodeId) -> Result<bool, Error> {
+		if self.saving() {
+			return Ok(false);
+		}
 		self.check(app)?;
+		let value = app.ui.input_value(input).to_owned();
 		let Some((client, _)) = &self.remote else {
 			return app
 				.session
-				.set_session_start_folder(self.id, value)
-				.then_some(None)
+				.set_session_start_folder(self.id, &value)
+				.then_some(true)
 				.ok_or(Error::Gone);
 		};
-		if value.trim().is_empty() {
-			return self.publish(app, value.to_owned()).map(Some);
-		}
-		let listing = client.list_dir(value.trim(), Depth::Children { hidden: false }, true);
-		Ok(Some(Save::Validating { value: value.to_owned(), listing }))
+		self.pending = Some(if value.trim().is_empty() {
+			self.publish(app, value)?
+		} else {
+			let listing = client.list_dir(
+				&crate::daemon::wire::Spawn::session_folder_cwd(value.trim()),
+				Depth::Children { hidden: false },
+				true,
+			);
+			Save::Validating { value, listing }
+		});
+		Ok(false)
 	}
 
 	fn publish(&self, app: &mut Tern, value: String) -> Result<Save, Error> {
@@ -116,37 +149,29 @@ impl Target {
 
 	/// Progress a pending remote save on session/directory wakes.
 	/// `true` means the host confirmed the draft still shown in the editor.
-	pub(in crate::view) fn poll(
-		&self,
-		app: &mut Tern,
-		pending: &mut Option<Save>,
-		same_draft: bool,
-	) -> Result<bool, Error> {
-		if !same_draft && Save::cancel_validation(pending) {
-			return Ok(false);
-		}
-		let Some(save) = pending.take() else {
+	pub(in crate::view) fn poll(&mut self, app: &mut Tern, input: NodeId) -> Result<bool, Error> {
+		let Some(save) = self.pending.take() else {
 			return Ok(false);
 		};
+		let same_draft = app.ui.input_value(input) == save.value();
+		if !same_draft && matches!(&save, Save::Validating { .. }) {
+			return Ok(false);
+		}
 		self.check(app)?;
 		match save {
-			Save::Validating { value, listing } => {
-				let (_, done) = listing.drain();
-				if done {
-					if listing.error().is_some() || listing.root().is_none() {
-						return Err(Error::InvalidFolder);
-					}
-					*pending = Some(self.publish(app, value)?);
-				} else {
-					*pending = Some(Save::Validating { value, listing });
+			Save::Validating { value, listing } if listing.drain().1 => {
+				if listing.error().is_some() || listing.root().is_none() {
+					return Err(Error::InvalidFolder);
 				}
+				self.pending = Some(self.publish(app, value)?);
 			},
+			validating @ Save::Validating { .. } => self.pending = Some(validating),
 			Save::Publishing { value, reply } => match reply.try_recv() {
 				Ok(true) => return Ok(same_draft),
 				Ok(false) => return Err(Error::NotSaved),
 				Err(flume::TryRecvError::Disconnected) => return Err(Error::Disconnected),
 				Err(flume::TryRecvError::Empty) => {
-					*pending = Some(Save::Publishing { value, reply });
+					self.pending = Some(Save::Publishing { value, reply });
 				},
 			},
 		}
@@ -155,16 +180,7 @@ impl Target {
 }
 
 impl Save {
-	/// A replaced draft cannot publish a validation that finishes later.
-	pub(in crate::view) fn cancel_validation(pending: &mut Option<Self>) -> bool {
-		if matches!(pending, Some(Self::Validating { .. })) {
-			*pending = None;
-			return true;
-		}
-		false
-	}
-
-	pub(in crate::view) fn value(&self) -> &str {
+	fn value(&self) -> &str {
 		match self {
 			Self::Validating { value, .. } | Self::Publishing { value, .. } => value,
 		}
