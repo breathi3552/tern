@@ -45,7 +45,7 @@ use crate::{
 };
 
 pub(super) mod session_folder;
-use session_folder::{Editor as SessionFolder, Target};
+use session_folder::Editor as SessionFolder;
 
 /// Most spelling guesses the pane menu offers (as text fields do).
 const MAX_GUESSES: usize = 5;
@@ -1895,7 +1895,7 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		super::phone_start_folder::open(app, id);
 		return;
 	}
-	let (target, name, value) = match Target::capture(app, id) {
+	let (name, value, source) = match session_folder::draft(app, id) {
 		Ok(draft) => draft,
 		Err(error) => return error.show(app),
 	};
@@ -1908,11 +1908,10 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		<div class="pop tn-rename tn-session-start-folder" role="dialog" aria-label={title.as_ref()}/>
 	);
 	ui.attach_component_sheets(pop, stencil_kit::POPUP_HOST, &[super::git::DIALOG]);
-	let source = target.source(&app.session);
 	let picker = pathpick::mount_expression(app, pop, &name, &value, &label, source);
 	let input = picker.input;
 	app.ui.set_attr(input, "aria-label", label.into_owned());
-	target.bind(app, pop, picker, None);
+	SessionFolder::bind(app, id, pop, picker, false);
 	app.ui.set_attr(input, "enterkeyhint", "done");
 	app.ui.on_event(input, EventKind::Blur, move |doc, _| {
 		super::defer(doc, move |app| cancel_editor(app, pop));

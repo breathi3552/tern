@@ -139,7 +139,7 @@ impl Reaction for Phone {
 		present_hello(app, owner);
 		super::phone_watch::sync(app);
 		if change == Change::Full {
-			super::phone_start_folder::sync_target(app);
+			super::phone_start_folder::sync_browse(app);
 		}
 		// A screen update can change the focused terminal's dock or
 		// full-screen mode without moving focus (also on a tablet).
