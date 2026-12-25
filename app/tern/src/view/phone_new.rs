@@ -1,6 +1,6 @@
 //! New, on the phone (`+` in the top bar).
 //!
-//! One sheet for creating every kind of block. Its scope bar says where the
+//! One sheet for creating every kind of block. Its scope bar chooses where the
 //! block starts (the folder pill, which pushes a folder picker inside the
 //! sheet) and where it lands (one toggle, New tab or In tab: a tab of its own,
 //! or a pane added to this tab, which is Split on a phone). Six tiles create
@@ -31,7 +31,7 @@ use crate::{
 pub struct New {
 	/// The block lands in this tab (In tab) rather than a tab of its own.
 	in_tab: bool,
-	/// The folder it starts in (`None`: the focused pane's).
+	/// An explicit starting folder; `None` leaves each tile's default intact.
 	dir:    Option<PathBuf>,
 	/// The sheet's first page, whose scope bar tracks the choices.
 	page:   NodeId,
@@ -82,22 +82,24 @@ fn show(app: &mut Tern, in_tab: bool) {
 	);
 }
 
-/// The folder a new block starts in: the chosen one, else the focused
-/// pane's.
-fn folder(app: &Tern) -> PathBuf {
-	app.phone_ui
-		.bar
-		.new
-		.dir
+/// A selected folder or, for a split, the directory it inherits. New tab
+/// tiles can have different defaults, so show no implied path for them.
+fn folder(app: &Tern) -> Option<PathBuf> {
+	let new = &app.phone_ui.bar.new;
+	new.dir
 		.clone()
-		.unwrap_or_else(|| app.session.start_dir())
+		.or_else(|| new.in_tab.then(|| app.session.start_dir()))
 }
 
 /// Only the scope bar changes when a folder or landing place is chosen.
 fn scope_bar(app: &mut Tern) {
 	let page = app.phone_ui.bar.new.page;
 	let in_tab = app.phone_ui.bar.new.in_tab;
-	let dir = display_path(&folder(app));
+	let dir = folder(app).as_deref().map(display_path);
+	let start_in = tr!("phone.new.start_in");
+	let dir_label = dir
+		.as_ref()
+		.map(|dir| tr!("phone.new.starts_in", dir = dir));
 	let ui = &mut app.ui;
 	let (new_tab, here) = (tr!("phone.new.new_tab"), tr!("phone.new.in_tab"));
 	let (now, next, place_icon) = if in_tab {
@@ -109,9 +111,9 @@ fn scope_bar(app: &mut Tern) {
 	ui!(retain ui, page =>
 		<div class="pn-bar">
 			<button class="pn-dir tp-press tp-btn" type="button" aria-haspopup="dialog"
-				aria-label={tr!("phone.new.starts_in", dir = &dir)}
+				aria-label={dir_label.as_deref().unwrap_or(start_in.as_ref())}
 				on:click={NewAction::PickFolder}>
-				<i:folder/><span class="pn-dl">{dir}</span><i:chev class="pn-chev"/>
+				<i:folder/><span class="pn-dl">{dir.as_deref().unwrap_or(start_in.as_ref())}</span><i:chev class="pn-chev"/>
 			</button>
 			<button class="pn-place tp-press tp-btn" type="button" title={place.as_str()}
 				aria-label={place.as_str()}
@@ -274,7 +276,7 @@ fn pick_folder(app: &mut Tern) {
 		for dir in dirs {
 			let label = display_path(&dir);
 			let mut row = Row::new(label).icon(Icon::Folder);
-			if dir == chosen {
+			if chosen.as_ref() == Some(&dir) {
 				row = row.value("✓");
 			}
 			row.on_click(move |doc| {
@@ -316,11 +318,20 @@ fn create(app: &mut Tern, kind: Kind) {
 /// Starts `command` (`None`: a shell) in `dir` (`None`: where a new tab or
 /// pane would), in a tab of its own or beside the focused pane.
 fn launch(app: &mut Tern, dir: Option<PathBuf>, command: Option<String>, in_tab: bool) {
-	let launch = Launch { cwd: dir, command, block: None };
+	let mut launch = Launch { cwd: dir, command, block: None };
 	let s = &mut app.session;
 	if let Some(focus) = s.focus_id().filter(|_| in_tab) {
 		s.split_at(focus, Dir::Right, launch);
 	} else {
+		// Resolve the same default as New Tab, but the Terminal tile always
+		// opens a shell, even when New Tab is configured to open a chooser.
+		if !in_tab && launch.cwd.is_none() && launch.command.is_none() {
+			let Some(cwd) = s.new_tab_start_dir() else {
+				app.render();
+				return;
+			};
+			launch.cwd = Some(cwd);
+		}
 		s.nav.landing = Landing::Tab;
 		s.new_tab_with(launch);
 		s.nav.landing = Landing::Beside;

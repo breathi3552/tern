@@ -1951,6 +1951,14 @@ impl Session {
 	/// Opens a tab with one pane where [`Settings::new_tabs`] says: the
 	/// focused pane's directory, or the session's Start folder.
 	pub fn new_tab(&mut self) {
+		if let Some(cwd) = self.new_tab_start_dir() {
+			self.new_tab_in(cwd);
+		}
+	}
+
+	/// The new-tab policy also applies when the phone explicitly opens a
+	/// terminal instead of the configured block type.
+	pub(crate) fn new_tab_start_dir(&mut self) -> Option<PathBuf> {
 		let source = self.tab_dir_source();
 		let cwd = if let NewTabDir::StartFolder(host) = source
 			&& hosts::host_of(self.space) == host
@@ -1974,7 +1982,7 @@ impl Session {
 						sub,
 						pane: None,
 					});
-					return;
+					return None;
 				}
 				// Only bare `~` sent to a remote daemon means its global
 				// start folder. `~/` explicitly asks for its user's home.
@@ -1984,7 +1992,7 @@ impl Session {
 		} else {
 			source.resolve(self)
 		};
-		self.new_tab_in(self.worktree_tab_dir(cwd));
+		Some(self.worktree_tab_dir(cwd))
 	}
 
 	/// Where a tab starts before resolving any Start folder.
