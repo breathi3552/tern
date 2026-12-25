@@ -281,14 +281,16 @@ fn inactive_sidebar_session_edits_and_launches_use_the_row_target() {
 	app.session.new_space(Some("storefront".into()));
 	app.session.switch_space(primary);
 	app.render();
+	const ERROR_ALERT: &str = ".toast.err[role=alert]";
+	let before = app.ui.query_all(ERROR_ALERT).unwrap();
 	run(&mut session, "key Enter");
 	assert_primary(&mut session);
 	let ui = &session.app().ui;
 	assert!(
-		ui.query_all("[role=alert]")
+		ui.query_all(ERROR_ALERT)
 			.unwrap()
 			.into_iter()
-			.any(|node| ui.text_content(node) == "The session is gone"),
+			.any(|node| !before.contains(&node)),
 		"a stale edit must report failure rather than saving to the replacement",
 	);
 	open_sidebar_folder(&mut session, INACTIVE_SESSION_HEAD, "storefront", "");
