@@ -703,114 +703,118 @@ pub struct SavedTab {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedPane {
 	/// Id.
-	pub(crate) id:             u64,
+	pub(crate) id:                     u64,
 	/// Working directory.
-	pub(crate) cwd:            PathBuf,
+	pub(crate) cwd:                    PathBuf,
 	/// An agent block's command.
-	pub(crate) command:        Option<String>,
+	pub(crate) command:                Option<String>,
 	/// A browser block's address (`None`: a terminal; older structures
 	/// have no browser blocks).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) browser:        Option<String>,
+	pub(crate) browser:                Option<String>,
 	/// A browser block's website data store by name (`None`: the shared
 	/// one, or a private one with [`SavedPane::private`]; older structures
 	/// name none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) profile:        Option<String>,
+	pub(crate) profile:                Option<String>,
 	/// A browser block keeps its website data in memory only
 	/// ([`WebProfile::Private`]; a field of its own so older versions still
 	/// read the structure).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) private:        bool,
+	pub(crate) private:                bool,
 	/// A browser block's page zoom over the font size's (`None`: 1; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) zoom:           Option<f32>,
+	pub(crate) zoom:                   Option<f32>,
 	/// How many times a browser block was sent somewhere
 	/// ([`Page::sent`]): a window follows another's block only once this
 	/// grows (0 for older structures, whose windows are never followed).
 	#[serde(default, skip_serializing_if = "is_zero")]
-	pub(crate) sent:           u64,
+	pub(crate) sent:                   u64,
 	/// A browser block's tabs, once it has more than one (`browser`, `zoom`
 	/// and `sent` stay the shown tab's, which older versions read; `None`:
 	/// one tab, keyed 0, and older structures).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) tabs:           Option<SavedWebTabs>,
+	pub(crate) tabs:                   Option<SavedWebTabs>,
 	/// A file block's file and view (`None`: not a file block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) file:           Option<super::file::SavedFile>,
+	pub(crate) file:                   Option<super::file::SavedFile>,
 	/// A task-manager block's arrangement (`None`: not a task-manager block;
 	/// older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) procs:          Option<super::ProcsBlock>,
+	pub(crate) procs:                  Option<super::ProcsBlock>,
 	/// A git block's repository (`None`: not a git block; older structures
 	/// have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) git:            Option<super::GitBlock>,
+	pub(crate) git:                    Option<super::GitBlock>,
 	/// A SQLite block's database and arrangement (`None`: not a SQLite
 	/// block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) sqlite:         Option<super::SqliteBlock>,
+	pub(crate) sqlite:                 Option<super::SqliteBlock>,
 	/// A notebook block's file and arrangement (`None`: not a notebook
 	/// block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) notebook:       Option<super::NotebookBlock>,
+	pub(crate) notebook:               Option<super::NotebookBlock>,
 	/// A board block's file and view (`None`: not a board block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) board:          Option<super::BoardBlock>,
+	pub(crate) board:                  Option<super::BoardBlock>,
 	/// A canvas block's canvas and camera (`None`: not a canvas block;
 	/// older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) canvas:         Option<super::CanvasBlock>,
+	pub(crate) canvas:                 Option<super::CanvasBlock>,
 	/// A screen block's display and modes (`None`: not a screen block;
 	/// older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) screen:         Option<super::ScreenBlock>,
+	pub(crate) screen:                 Option<super::ScreenBlock>,
 	/// A profile block's process, file and recording (`None`: not a
 	/// profile block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) profiler:       Option<super::ProfileBlock>,
+	pub(crate) profiler:               Option<super::ProfileBlock>,
 	/// A disassembler block's binary and workspace state (`None`: not a
 	/// disassembler block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) disasm:         Option<super::DisasmBlock>,
+	pub(crate) disasm:                 Option<super::DisasmBlock>,
 	/// A Files (Explorer) block's directory and view state (`None`: not a
 	/// Files block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) explorer:       Option<super::ExplorerBlock>,
+	pub(crate) explorer:               Option<super::ExplorerBlock>,
 	/// A GitHub block's page and history (`None`: not a GitHub block;
 	/// older structures have none, and a window from before them shows a
 	/// shell there).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) github:         Option<super::GitHubBlock>,
+	pub(crate) github:                 Option<super::GitHubBlock>,
 	/// It is a Carly block (older structures have none).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) carly:          bool,
+	pub(crate) carly:                  bool,
 	/// It is a chooser block (older structures have none; a window from
 	/// before them shows a shell there).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) chooser:        bool,
+	pub(crate) chooser:                bool,
+	/// The chooser still holds an unresolved host expression, not an ordinary
+	/// cwd.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub(crate) chooser_session_folder: bool,
 	/// A Workplane's view (`None`: not a Workplane; older structures have
 	/// none, and a window from before them shows a shell there).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) workplane:      Option<super::WorkplaneBlock>,
+	pub(crate) workplane:              Option<super::WorkplaneBlock>,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) restored:       bool,
+	pub(crate) restored:               bool,
 	/// The note attached to it (`note:<id>`; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) note:           Option<String>,
+	pub(crate) note:                   Option<String>,
 	/// The plugin block it runs (`None`: not a plugin block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) plugin:         Option<super::PluginPane>,
+	pub(crate) plugin:                 Option<super::PluginPane>,
 	/// Its program exiting with status 0 ends its session
 	/// ([`super::Pane::end_on_success`]; older structures have none).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) end_on_success: bool,
+	pub(crate) end_on_success:         bool,
 }
 
 /// A browser block's tabs ([`Tabs`]) as saved.
@@ -892,6 +896,7 @@ impl SavedPane {
 			github: p.github().cloned(),
 			carly: p.is_carly(),
 			chooser: p.is_chooser(),
+			chooser_session_folder: p.is_chooser() && p.dir.session_folder,
 			workplane: p.workplane().copied(),
 			restored: false,
 			note: p.note.clone(),
@@ -935,7 +940,9 @@ impl SavedPane {
 		} else if self.carly {
 			Pane::carly_block(id, cwd)
 		} else if self.chooser {
-			Pane::chooser_block(id, cwd)
+			let mut dir = super::WorkDir::new(cwd);
+			dir.session_folder = self.chooser_session_folder;
+			Pane::chooser_block(id, dir)
 		} else if let Some(workplane) = self.workplane {
 			Pane::workplane_block(id, cwd, workplane)
 		} else {
