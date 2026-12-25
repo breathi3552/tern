@@ -630,12 +630,19 @@ impl HostIds {
 			return;
 		}
 		if client.swaps_layouts() {
-			let edit = client.publish_over(self.sync.revision, json.clone());
-			self.sync.sent(edit, json.clone());
+			self.publish_over(client, json);
 		} else {
 			client.publish(json.clone());
+			self.published = json;
 		}
+	}
+
+	/// Sends and records a CAS edit, returning the request to match its answer.
+	fn publish_over(&mut self, client: &Client, json: String) -> u64 {
+		let request = client.publish_over(self.sync.revision, json.clone());
+		self.sync.sent(request, json.clone());
 		self.published = json;
+		request
 	}
 
 	/// Stop waiting when the connection that carried the edit is gone.
@@ -1401,7 +1408,15 @@ impl Session {
 		value: String,
 	) -> Option<flume::Receiver<bool>> {
 		let host = host_of(id);
-		if on_this_machine(host) || !self.supports_space_start_folder(host) {
+		let h = self.host(host)?;
+		if on_this_machine(host)
+			|| h.ids.start_folder.is_some()
+			|| h.link.state != HostState::Connected
+			|| h.link.incarnation != connection
+			|| !h.link.client()?.same(client)
+			|| !client.swaps_layouts()
+			|| !self.supports_space_start_folder(host)
+		{
 			return None;
 		}
 		let mut layout = self.structure(host);
@@ -1414,20 +1429,7 @@ impl Session {
 			.inspect_err(|error| tracing::warn!(%error, "cannot publish session start folder"))
 			.ok()?;
 		let host = self.host_mut(host)?;
-		if host.link.state != HostState::Connected
-			|| host.link.incarnation != connection
-			|| !host
-				.link
-				.client()
-				.is_some_and(|current| current.same(client))
-			|| !client.swaps_layouts()
-			|| host.ids.start_folder.is_some()
-		{
-			return None;
-		}
-		let request = client.publish_over(host.ids.sync.revision, json.clone());
-		host.ids.sync.sent(request, json.clone());
-		host.ids.published = json;
+		let request = host.ids.publish_over(client, json);
 		let (done, result) = flume::bounded(1);
 		host.ids.start_folder =
 			Some(PendingStartFolder { request, id, key: key.to_owned(), value, connection, done });
@@ -1447,15 +1449,9 @@ impl Session {
 			return;
 		};
 		h.ids.sync.answered(request, swapped, revision);
-		if !h
-			.ids
-			.start_folder
-			.as_ref()
-			.is_some_and(|edit| edit.request == request)
-		{
+		let Some(edit) = h.ids.start_folder.take_if(|edit| edit.request == request) else {
 			return;
-		}
-		let edit = h.ids.start_folder.take().expect("matching edit");
+		};
 		if !swapped {
 			h.ids.published.clear();
 		}
