@@ -612,13 +612,12 @@ impl HostIds {
 			return;
 		}
 		if client.swaps_layouts() {
-			let request = client.publish_over(self.sync.revision, json.clone());
-			self.sync.sent(request, json.clone());
-			self.published = json;
+			let edit = client.publish_over(self.sync.revision, json.clone());
+			self.sync.sent(edit, json.clone());
 		} else {
 			client.publish(json.clone());
-			self.published = json;
 		}
+		self.published = json;
 	}
 
 	/// The window took another client's structure at `revision` and makes
