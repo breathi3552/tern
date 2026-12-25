@@ -307,47 +307,25 @@ pub(super) fn shows_remote(layout: &str) -> bool {
 /// has its own Start folder. A window that closed its last block with
 /// none of these keeps just a default empty session.
 pub(super) fn keeps_sessions(layout: &str) -> bool {
-	let Ok(value) = serde_json::from_str::<serde_json::Value>(layout) else {
-		return false;
-	};
-	let Some(spaces) = value.get("spaces").and_then(serde_json::Value::as_array) else {
-		return false;
-	};
+	let spaces = saved_spaces(layout);
 	spaces.len() > 1
-		|| spaces.iter().any(|space| {
-			space.get("locked").and_then(serde_json::Value::as_bool) == Some(true)
-				|| space.get("note").is_some_and(|note| !note.is_null())
-				|| space
-					.get("start_folder")
-					.and_then(serde_json::Value::as_str)
-					.is_some_and(|folder| !folder.trim().is_empty())
+		|| spaces.iter().any(|s| {
+			s.locked
+				|| s.note.is_some()
+				|| s
+					.start_folder
+					.as_deref()
+					.is_some_and(|p| !p.trim().is_empty())
 		})
 }
 
-/// Reads just the saved session ids and folders, leaving panes, tabs
-/// and other layout data opaque.
-fn session_folder(layout: &str, session: u64) -> Option<PathBuf> {
+/// Read the session list without decoding tabs, panes or their contents.
+fn saved_spaces(layout: &str) -> Vec<crate::session::attach::SavedSpace> {
 	#[derive(serde::Deserialize)]
-	struct Saved<'a> {
-		#[serde(borrow)]
-		spaces: Vec<Folder<'a>>,
+	struct Saved {
+		spaces: Vec<crate::session::attach::SavedSpace>,
 	}
-
-	#[derive(serde::Deserialize)]
-	struct Folder<'a> {
-		id:           u64,
-		#[serde(default, borrow)]
-		start_folder: std::borrow::Cow<'a, str>,
-	}
-
-	let saved: Saved<'_> = serde_json::from_str(layout).ok()?;
-	let path = saved
-		.spaces
-		.into_iter()
-		.find(|space| space.id == session)?
-		.start_folder;
-	(!path.trim().is_empty())
-		.then(|| crate::settings::start_folder_in(&path, &crate::session::home_dir()))
+	serde_json::from_str::<Saved>(layout).map_or_default(|s| s.spaces)
 }
 
 /// Older windows rewrite an opaque layout and drop fields they don't read.
@@ -928,20 +906,17 @@ impl Daemon {
 			.map_or_default(|c| c.key.window.clone())
 	}
 
-	/// The saved Start folder of a session visible from `from`, in this
-	/// host's session ids. An aggregate window sees the saved parts
-	/// individually; it need not merge or copy them to start a pane.
-	pub(super) fn session_start_folder(&self, from: u64, session: u64) -> Option<PathBuf> {
+	/// An aggregate window may launch into any of its visible sessions.
+	pub(super) fn session_start_folder(&self, from: u64, session: u64) -> Option<String> {
 		let key = &self.clients.get(&from)?.key;
-		let layouts = &self.windows.layouts;
-		if key.every {
-			layouts
-				.iter()
-				.filter(|(window, _)| key.sees(window))
-				.find_map(|(_, layout)| session_folder(layout, session))
-		} else {
-			session_folder(layouts.get(&key.window)?, session)
-		}
+		self
+			.windows
+			.layouts
+			.iter()
+			.filter(|(window, _)| key.sees(window))
+			.flat_map(|(_, layout)| saved_spaces(layout))
+			.find(|s| s.id == session)?
+			.start_folder
 	}
 
 	/// Whether client `from` may set the host's default theme, surface

@@ -2561,9 +2561,11 @@ impl Daemon {
 			Request::Spawn(mut spawn) => {
 				self.spend(from);
 				if let Some(session) = spawn.folder_of {
-					let cwd = self
-						.session_start_folder(from, session)
-						.unwrap_or_else(|| Settings::load().start_folder_dir());
+					let cwd = Settings::start_folder_for(
+						self.session_start_folder(from, session).as_deref(),
+						&crate::session::home_dir(),
+						|| Settings::load().start_folder_dir(),
+					);
 					spawn.cwd = cwd.to_string_lossy().into_owned();
 				}
 				self.spawn(from, &spawn, false, 0);
