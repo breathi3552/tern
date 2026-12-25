@@ -1996,38 +1996,25 @@ impl Session {
 	}
 
 	fn new_tab_start_dir(&mut self) -> Option<LaunchDir> {
+		let folder = self.space_of(self.space).and_then(|space| space.start_folder.as_deref());
+		let dir = self.tab_dir_with(folder);
 		let host = self.current_host();
-		let cwd = if let Some(dir) = self.inherited_tab_dir() {
-			dir.to_owned()
-		} else if hosts::host_of(self.space) == host
-			&& let Some(path) = self
-				.space_of(self.space)
-				.and_then(|s| s.start_folder.as_deref())
-		{
-			if hosts::on_this_machine(host) {
-				crate::settings::start_folder_in(path, &self.user_home)
-			} else {
-				if !self.supports_space_start_folder(host) {
-					let sub = if self.screen_client(host).is_some() {
-						stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned()
-					} else {
-						let name = self.host(host).map_or("", |h| h.name.as_str());
-						stencil_i18n::tr!("cli.session.not_connected_to", name = name)
-					};
-					self.out.toasts.push(Toast {
-						level: ToastLevel::Error,
-						text: stencil_i18n::tr!("core.commands.new_tab").into_owned(),
-						sub,
-						pane: None,
-					});
-					return None;
-				}
-				return Some(LaunchDir::RemoteSessionFolder(PathBuf::from(path.trim())));
-			}
+		if !matches!(dir, LaunchDir::RemoteSessionFolder(_)) || self.supports_space_start_folder(host) {
+			return Some(dir);
+		}
+		let sub = if self.screen_client(host).is_some() {
+			stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned()
 		} else {
-			self.tab_home()
+			let name = self.host(host).map_or("", |h| h.name.as_str());
+			stencil_i18n::tr!("cli.session.not_connected_to", name = name)
 		};
-		Some(LaunchDir::Path(self.worktree_tab_dir(cwd)))
+		self.out.toasts.push(Toast {
+			level: ToastLevel::Error,
+			text: stencil_i18n::tr!("core.commands.new_tab").into_owned(),
+			sub,
+			pane: None,
+		});
+		None
 	}
 
 	/// A current or last directory takes precedence over both start folders.
@@ -2055,21 +2042,26 @@ impl Session {
 	}
 
 	fn tab_dir(&self) -> PathBuf {
-		self.worktree_tab_dir(
-			self
-				.inherited_tab_dir()
-				.map_or_else(|| self.tab_home(), Path::to_owned),
-		)
+		self.tab_dir_with(None).into_parts().0
 	}
 
-	/// omp's session worktrees go when their session ends: start at
-	/// the main checkout, where the next omp makes its own.
-	fn worktree_tab_dir(&self, cwd: PathBuf) -> PathBuf {
+	/// Only ordinary New Tab supplies a session override. Inheritance and
+	/// worktree handling are identical for all tab launches.
+	fn tab_dir_with(&self, folder: Option<&str>) -> LaunchDir {
+		let cwd = match (self.inherited_tab_dir(), folder) {
+			(Some(dir), _) => dir.to_owned(),
+			(None, None) => self.tab_home(),
+			(None, Some(path)) if hosts::on_this_machine(self.current_host()) => {
+				crate::settings::start_folder_in(path, &self.user_home)
+			},
+			(None, Some(path)) => return LaunchDir::RemoteSessionFolder(PathBuf::from(path.trim())),
+		};
+		// omp's session worktrees go when their session ends.
 		#[cfg(desktop)]
 		if self.settings.new_tabs == TabDir::Focused && self.current_host() == hosts::LOCAL {
-			return crate::omp::worktree::new_tab_dir(cwd, &self.git);
+			return LaunchDir::Path(crate::omp::worktree::new_tab_dir(cwd, &self.git));
 		}
-		cwd
+		LaunchDir::Path(cwd)
 	}
 
 	/// Opens a tab in the current space with one pane running `launch`. An
