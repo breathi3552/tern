@@ -805,6 +805,7 @@ fn return_run(
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	});
 	loop {
 		check()?;

@@ -974,25 +974,13 @@ pub struct WorkDir {
 	/// The shell reported its directory (OSC 7) at least once; otherwise
 	/// `cwd` is where it started or where its program moved.
 	pub reported:              bool,
-	/// Only until the daemon starts this block, including a chooser's selection.
-	pub(super) session_folder: bool,
+	/// Host-local session id for the first launch, including a chooser's choice.
+	pub(super) session_folder: Option<u64>,
 }
 
-impl WorkDir {
-	pub(super) fn new(path: PathBuf) -> Self {
-		Self { path, host: None, reported: false, session_folder: false }
-	}
-
-	pub(super) fn session_folder(path: &str) -> Self {
-		Self { session_folder: true, ..Self::new(PathBuf::from(path)) }
-	}
-
-	pub(super) fn spawn_path(&mut self) -> String {
-		if std::mem::take(&mut self.session_folder) {
-			crate::daemon::wire::Spawn::session_folder_cwd(&self.path.to_string_lossy())
-		} else {
-			stencil_files::proto::path_string(&self.path)
-		}
+impl From<PathBuf> for WorkDir {
+	fn from(path: PathBuf) -> Self {
+		Self { path, host: None, reported: false, session_folder: None }
 	}
 }
 
@@ -1153,7 +1141,7 @@ impl Pane {
 	/// A block about to start in `cwd`, running `command` (`None`: the
 	/// shell).
 	pub(super) fn new(id: u64, cwd: PathBuf, command: Option<String>) -> Self {
-		Self::starting(id, WorkDir::new(cwd), command)
+		Self::starting(id, cwd.into(), command)
 	}
 
 	pub(super) fn starting(id: u64, dir: WorkDir, command: Option<String>) -> Self {

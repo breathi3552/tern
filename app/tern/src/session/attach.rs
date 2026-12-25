@@ -792,10 +792,9 @@ pub struct SavedPane {
 	/// before them shows a shell there).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) chooser:                bool,
-	/// The chooser still holds an unresolved host expression, not an ordinary
-	/// cwd.
-	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) chooser_session_folder: bool,
+	/// Host-local session whose Start folder the chosen block should use.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) chooser_session_folder: Option<u64>,
 	/// A Workplane's view (`None`: not a Workplane; older structures have
 	/// none, and a window from before them shows a shell there).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -896,7 +895,7 @@ impl SavedPane {
 			github: p.github().cloned(),
 			carly: p.is_carly(),
 			chooser: p.is_chooser(),
-			chooser_session_folder: p.is_chooser() && p.dir.session_folder,
+			chooser_session_folder: p.dir.session_folder,
 			workplane: p.workplane().copied(),
 			restored: false,
 			note: p.note.clone(),
@@ -940,9 +939,10 @@ impl SavedPane {
 		} else if self.carly {
 			Pane::carly_block(id, cwd)
 		} else if self.chooser {
-			let mut dir = super::WorkDir::new(cwd);
-			dir.session_folder = self.chooser_session_folder;
-			Pane::chooser_block(id, dir)
+			Pane::chooser_block(id, super::WorkDir {
+				session_folder: self.chooser_session_folder,
+				..cwd.into()
+			})
 		} else if let Some(workplane) = self.workplane {
 			Pane::workplane_block(id, cwd, workplane)
 		} else {

@@ -216,7 +216,7 @@ use super::*;
 /// 98: why omp gave no usage report comes typed, for the window to word
 /// ([`super::super::omp::OmpFailure`], [`OMP_FAILURE_LEVEL`]).
 /// 99: daemons keep a session's Start folder in its saved structure and
-/// resolve its expression at launch ([`SESSION_START_FOLDER_LEVEL`]).
+/// resolve it on the target host at launch ([`Spawn::folder_of`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
@@ -225,7 +225,8 @@ use super::*;
 /// user it is behind.
 pub const VERSION: u32 = 99;
 
-/// The first level with persisted Session Start folders and spawn expressions.
+/// The first level with persisted Session Start folders and host-local lookup
+/// at spawn.
 pub const SESSION_START_FOLDER_LEVEL: u32 = 99;
 
 /// The first level whose windows read

@@ -123,6 +123,7 @@ fn every_message_round_trips_through_a_frame() {
 				limits: Limits { cpus: NonZeroU16::new(3), memory_mib: NonZeroU32::new(4096) },
 			}),
 			reopens:   None,
+			folder_of: None,
 		}),
 		Request::Spawn(Spawn {
 			pane:      8,
@@ -144,6 +145,7 @@ fn every_message_round_trips_through_a_frame() {
 				limits: Limits { cpus: None, memory_mib: NonZeroU32::new(512) },
 			}),
 			reopens:   None,
+			folder_of: None,
 		}),
 		Request::Spawn(Spawn {
 			pane:      9,
@@ -158,6 +160,7 @@ fn every_message_round_trips_through_a_frame() {
 			plugin:    Some(PluginLaunch::default()),
 			limits:    None,
 			reopens:   None,
+			folder_of: None,
 		}),
 		Request::Input { pane: 7, bytes: Bytes::from_static(b"ls\r\x1b[A") },
 		Request::Resize { pane: 7, cols: 120, rows: 40, width: 960, height: 640 },
@@ -1433,6 +1436,27 @@ fn themes_round_trip_and_a_spawn_without_one_takes_the_daemons() {
 	assert_eq!(Theme::try_from(short), Err(DecodeError::Malformed));
 	let spawn = pb::Spawn { pane: 1, theme: None, ..Default::default() };
 	assert_eq!(Spawn::try_from(spawn).map(|s| s.theme), Ok(None));
+}
+
+#[test]
+fn spawn_session_folder_is_optional_on_the_wire() {
+	// Request.spawn (field 2), with pane 1 and cwd "/tmp".
+	let legacy = Bytes::from_static(b"\x12\x08\x08\x01\x12\x04/tmp");
+	let Ok(Request::Spawn(spawn)) = Request::decode(legacy.clone()) else {
+		panic!("legacy spawn should decode");
+	};
+	assert_eq!(spawn.cwd, "/tmp");
+	assert_eq!(spawn.folder_of, None);
+	assert_eq!(Request::Spawn(spawn).encode().as_slice(), legacy.as_ref());
+
+	// Field 13 carries the host-local Session id; older daemons still see "~".
+	let current = Bytes::from_static(b"\x12\x07\x08\x01\x12\x01~\x68\x2a");
+	let Ok(Request::Spawn(spawn)) = Request::decode(current.clone()) else {
+		panic!("session Start folder spawn should decode");
+	};
+	assert_eq!(spawn.cwd, "~");
+	assert_eq!(spawn.folder_of, Some(42));
+	assert_eq!(Request::Spawn(spawn).encode().as_slice(), current.as_ref());
 }
 
 #[test]

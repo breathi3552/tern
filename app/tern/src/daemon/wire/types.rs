@@ -986,8 +986,9 @@ pub enum Depth {
 pub struct Spawn {
 	/// The pane id (the window allocates it from its id block).
 	pub pane:      u64,
-	/// Working directory, or a Session folder expression tagged by
-	/// [`Self::session_folder_cwd`] at `SESSION_START_FOLDER_LEVEL`.
+	/// Working directory.
+	///
+	/// With [`Self::folder_of`], this is `"~"` for older daemons.
 	pub cwd:       String,
 	/// The program; empty for the daemon's machine's shell (its Shell
 	/// setting, else `$SHELL` as the daemon sees it, run with the login
@@ -1021,19 +1022,6 @@ pub struct Spawn {
 	/// ran when [`Request::Kill`] closed it, or runs now; `None`, or a block
 	/// the daemon no longer keeps: the program afresh.
 	pub reopens:   Option<u64>,
-}
-
-impl Spawn {
-	// A NUL cannot occur in a directory name. Keeping the tag in the
-	// directory field leaves all ordinary spawn requests wire-compatible.
-	const SESSION_FOLDER_PREFIX: &str = "\0session-folder:";
-
-	pub(crate) fn session_folder_cwd(path: &str) -> String {
-		format!("{}{path}", Self::SESSION_FOLDER_PREFIX)
-	}
-
-	/// A tagged directory in a launch request.
-	pub(crate) fn session_folder(path: &str) -> Option<&str> {
-		path.strip_prefix(Self::SESSION_FOLDER_PREFIX)
-	}
+	/// The target host's local Session id whose saved Start folder to use.
+	pub folder_of: Option<u64>,
 }

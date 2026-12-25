@@ -405,6 +405,7 @@ fn spawn(pane: u64, cwd: &Path, program: &str, args: &[&str]) -> Spawn {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	}
 }
 
