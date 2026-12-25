@@ -185,14 +185,14 @@ impl Session {
 		&mut self,
 		plane: u64,
 		at: Option<Vec2>,
-		cwd: PathBuf,
+		cwd: impl Into<Option<PathBuf>>,
 		command: Option<String>,
 	) -> Option<u64> {
 		let to = self
 			.tab_of(plane)
 			.filter(|_| self.pane(plane).is_some_and(Pane::is_workplane))?;
 		let host = hosts::host_of(plane);
-		let pane = self.add_block_on(host, cwd, command, Some(to));
+		let pane = self.add_pane_on(self.tabs[to].space, cwd, command, None, Some(to));
 		let raised = self.id_on(host);
 		let near = at.unwrap_or_else(|| self.sheet_start(to, plane));
 		let tab = &mut self.tabs[to];

@@ -2,33 +2,24 @@
 //! and suggestions; the shared target checks the connection and saves it.
 
 use stencil_i18n::tr;
-use stencil_ui::{Document, EventKind, Key, NodeId, ui};
+use stencil_ui::{Document, NodeId, ui};
 use tern_icons::Icon;
 
 use super::{
 	Tern, defer,
-	menus::session_folder::{Error, Target},
+	git::pathpick,
+	menus::session_folder::{Editor, Error, Target},
 	phone_sheet::{self, Dismiss, Parts, Spec},
-	services::{Capability, after_views},
 };
-use crate::browse::RemoteChildren;
-
-const FOLDERS: usize = 8;
-
-struct Editor {
-	target:      Target,
-	folders:     Option<RemoteChildren>,
-	input:       NodeId,
-	suggestions: NodeId,
-}
 
 #[derive(Clone)]
 struct Pick(String);
 
 /// The palette uses the same editor without an underlying action page.
 pub(super) fn open(app: &mut Tern, id: u64) {
-	let Some((target, name, value)) = capture(app, id) else {
-		return;
+	let (target, name, value) = match Target::capture(app, id) {
+		Ok(draft) => draft,
+		Err(error) => return error.show(app),
 	};
 	phone_sheet::open(
 		app,
@@ -41,24 +32,13 @@ pub(super) fn open(app: &mut Tern, id: u64) {
 
 /// Back from the drawer's editor returns to the Session actions.
 pub(super) fn push(app: &mut Tern, id: u64, parts: Parts, opener: NodeId) {
-	let Some((target, name, value)) = capture(app, id) else {
-		return;
+	let (target, name, value) = match Target::capture(app, id) {
+		Ok(draft) => draft,
+		Err(error) => return error.show(app),
 	};
 	phone_sheet::push(app, name, move |app, page| {
 		mount(app, parts, page, Some(opener), target, &value);
 	});
-}
-
-fn capture(app: &mut Tern, id: u64) -> Option<(Target, String, String)> {
-	let target = match Target::capture(app, id) {
-		Ok(target) => target,
-		Err(error) => {
-			error.show(app);
-			return None;
-		},
-	};
-	let space = app.session.space_of(id).expect("captured Session");
-	Some((target, space.name.clone(), space.start_folder.clone().unwrap_or_default()))
 }
 
 fn mount(
@@ -86,7 +66,7 @@ fn mount(
 	);
 	let done = ui!(retain ui, parts.end =>
 		<button id="tn-ph-session-folder-done" class="ps-done" type="button" data-preserve-focus=""
-			on:click={move |doc, _| defer(doc, move |app| save(app, editor))}>
+			on:click={move |doc, _| defer(doc, move |app| Editor::save(app, editor))}>
 			{tr!("phone.sheet.done")}
 		</button>
 	);
@@ -94,25 +74,17 @@ fn mount(
 	if opener.is_some() {
 		ui.add_class(parts.root, "ph-session-folder-editing");
 	}
-	let remote = target.client().is_some();
-	ui.set_state(editor, Editor { target, folders: None, input, suggestions });
+	let source = target.source(&app.session);
+	let picker = pathpick::mount_suggestions(app, input, suggestions, value, source, show_listing);
+	target.bind(app, editor, picker, Some(suggestions));
+	let ui = &mut app.ui;
 	ui.on_action::<Pick>(editor, move |doc, Pick(value)| {
-		set_draft(doc, input, value);
-		defer(doc, move |app| refresh_suggestions(app, editor));
+		let value = value.clone();
+		defer(doc, move |app| pathpick::choose_suggestion(app, input, &value));
 		true
 	});
-	ui.on_event(input, EventKind::Input, move |doc, _| {
-		defer(doc, move |app| refresh_suggestions(app, editor));
-	});
-	ui.on_event(input, EventKind::KeyDown, move |doc, ev| {
-		if ev.key == Some(Key::Enter) && !(ev.mods.primary || ev.mods.secondary || ev.mods.alt) {
-			ev.prevent();
-			ev.stop();
-			defer(doc, move |app| save(app, editor));
-		}
-	});
-	set_draft(ui, input, value);
 	phone_sheet::on_leave(app, move |app| {
+		pathpick::detach(&mut app.ui, picker);
 		app.ui.take_state::<Editor>(editor);
 		if let Some(opener) = opener
 			&& phone_sheet::is_open(app)
@@ -123,61 +95,19 @@ fn mount(
 			app.ui.focus(opener);
 		}
 	});
-	if remote {
-		after_views(app, editor, &[Capability::Browse, Capability::Session], poll);
-	}
-	refresh_suggestions(app, editor);
 }
 
-fn set_draft(doc: &mut Document, input: NodeId, value: &str) {
-	doc.set_input_value(input, value);
-	let end = value.chars().count();
-	doc.select_input_range(input, end, end);
-}
-
-fn folder_prefix(value: &str) -> (&str, &str) {
-	let (dir, leaf) = super::git::pathpick::split_prefix(value.trim());
-	(if dir.is_empty() { "~/" } else { dir }, leaf)
-}
-
-fn refresh_suggestions(app: &mut Tern, node: NodeId) {
-	if !check_target(app, node) {
-		return;
-	}
-	let Some(mut editor) = app.ui.take_state::<Editor>(node) else {
-		return;
-	};
-	let value = app.ui.input_value(editor.input);
-	let paths = match editor.target.client() {
-		None => super::prefs::suggest_folder(value),
-		Some(client) => {
-			let (dir, leaf) = folder_prefix(value);
-			RemoteChildren::request(&mut editor.folders, client, dir, leaf, true)
-				.folders(leaf, FOLDERS)
-		},
-	};
-	show_suggestions(&mut app.ui, editor.suggestions, &paths, None);
-	app.ui.set_state(node, editor);
-}
-
-enum Notice {
-	ListingFailed,
-	SaveFailed(Error),
+fn show_listing(doc: &mut Document, suggestions: NodeId, paths: &[String], failed: bool) {
+	let message = failed.then(|| ("status", tr!("stage.picker.could_not_list_the_folder")));
+	show_suggestions(doc, suggestions, paths, message);
 }
 
 fn show_suggestions(
 	doc: &mut Document,
 	suggestions: NodeId,
 	paths: &[String],
-	notice: Option<Notice>,
+	message: Option<(&'static str, std::borrow::Cow<'static, str>)>,
 ) {
-	let message = match notice {
-		Some(Notice::ListingFailed) => {
-			Some(("status", tr!("stage.picker.could_not_list_the_folder")))
-		},
-		Some(Notice::SaveFailed(error)) => Some(("alert", error.message())),
-		None => None,
-	};
 	ui!(patch doc, suggestions =>
 		<div>
 			if let Some((role, text)) = message {
@@ -202,79 +132,11 @@ fn show_suggestions(
 /// Host switches render even when no outstanding request can wake the sheet.
 pub(super) fn sync_target(app: &mut Tern) {
 	if let Some(node) = app.ui.get_element_by_id("tn-ph-session-folder") {
-		check_target(app, node);
+		Editor::sync(app, node);
 	}
-}
-
-fn check_target(app: &mut Tern, node: NodeId) -> bool {
-	let Some(editor) = app.ui.state::<Editor>(node) else {
-		return false;
-	};
-	if editor.target.host_switched(app) {
-		phone_sheet::close(app);
-		return false;
-	}
-	if editor.target.check(&app.session).is_ok() {
-		return true;
-	}
-	let editor = app
-		.ui
-		.state_mut::<Editor>(node)
-		.expect("open Session folder");
-	let suggestions = editor.suggestions;
-	if editor.folders.take().is_some() {
-		show_suggestions(&mut app.ui, suggestions, &[], Some(Notice::ListingFailed));
-	}
-	false
 }
 
 // A toast here would cover the disconnected host's Retry action.
-fn save_error(doc: &mut Document, suggestions: NodeId, error: Error) {
-	show_suggestions(doc, suggestions, &[], Some(Notice::SaveFailed(error)));
-}
-
-fn save(app: &mut Tern, node: NodeId) {
-	let Some(editor) = app.ui.state::<Editor>(node) else {
-		return;
-	};
-	if editor.target.host_switched(app) {
-		phone_sheet::close(app);
-		return;
-	}
-	let value = app.ui.input_value(editor.input);
-	let suggestions = editor.suggestions;
-	match editor.target.submit(&mut app.session, value) {
-		Ok(()) => phone_sheet::close(app),
-		Err(error) => save_error(&mut app.ui, suggestions, error),
-	}
-}
-
-fn poll(app: &mut Tern) {
-	let Some(node) = app.ui.get_element_by_id("tn-ph-session-folder") else {
-		return;
-	};
-	if !check_target(app, node) {
-		return;
-	}
-	let Some(mut editor) = app.ui.take_state::<Editor>(node) else {
-		return;
-	};
-	poll_suggestions(&mut app.ui, &mut editor);
-	app.ui.set_state(node, editor);
-}
-
-fn poll_suggestions(doc: &mut Document, editor: &mut Editor) {
-	let Some(folders) = &mut editor.folders else {
-		return;
-	};
-	let Some(listing) = folders.drain() else {
-		return;
-	};
-	if listing.error().is_some() {
-		editor.folders = None;
-		show_suggestions(doc, editor.suggestions, &[], Some(Notice::ListingFailed));
-	} else {
-		let (_, leaf) = folder_prefix(doc.input_value(editor.input));
-		show_suggestions(doc, editor.suggestions, &folders.folders(leaf, FOLDERS), None);
-	}
+pub(super) fn save_error(doc: &mut Document, suggestions: NodeId, error: Error) {
+	show_suggestions(doc, suggestions, &[], Some(("alert", error.message())));
 }

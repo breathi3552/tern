@@ -1989,13 +1989,12 @@ impl Session {
 	}
 
 	/// Opens a tab on this machine running shell command line `command`
-	/// in the start folder (home unless set), switching to this machine's
+	/// in the session's Start folder, switching to this machine's
 	/// sessions first when another host's show.
 	#[cfg(hosts)]
 	pub fn open_here(&mut self, command: String) {
 		self.switch_host(LOCAL);
-		let home = self.local_home();
-		self.open_tab_running(self.space, home, Some(command));
+		self.open_tab_running(self.space, None, Some(command));
 	}
 
 	/// How to reach remote host `id`.
@@ -2004,13 +2003,13 @@ impl Session {
 	}
 
 	/// Opens a tab on remote host `id` running shell command line `command`
-	/// in its home directory, showing that host's sessions first.
+	/// in the session's Start folder, showing that host's sessions first.
 	pub fn open_on(&mut self, id: HostId, command: String) {
 		if id == LOCAL || self.host(id).is_none() {
 			return;
 		}
 		self.switch_host(id);
-		self.open_tab_running(self.space, remote_home(), Some(command));
+		self.open_tab_running(self.space, None, Some(command));
 	}
 
 	/// Starts connecting to remote host `id` on a worker thread.

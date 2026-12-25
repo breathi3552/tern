@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Session start folder**: choose Set session start folder… to open new tabs in a different folder for each session when New tabs start in is set to Start folder
+- **Session start folder**: choose Set session start folder… to override the computer’s Start folder for a session without changing how tabs and splits inherit directories
 
 #### Plugins
 
