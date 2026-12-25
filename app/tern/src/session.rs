@@ -153,7 +153,7 @@ impl NewTabDir<'_> {
 	fn resolve(self, session: &Session) -> PathBuf {
 		match self {
 			Self::Inherited(path) => path.to_path_buf(),
-			Self::StartFolder(hosts::LOCAL) => session.local_home(),
+			Self::StartFolder(host) if hosts::on_this_machine(host) => session.local_home(),
 			Self::StartFolder(_) => hosts::remote_home(),
 		}
 	}
@@ -1958,7 +1958,7 @@ impl Session {
 				.space_of(self.space)
 				.and_then(|s| s.start_folder.as_deref())
 		{
-			if host == hosts::LOCAL {
+			if hosts::on_this_machine(host) {
 				crate::settings::start_folder_in(path, &self.user_home)
 			} else {
 				if !self.supports_space_start_folder(host) {
@@ -3358,17 +3358,16 @@ impl Session {
 	}
 
 	/// Whether edits to a Session's Start folder can be kept on `host`.
-	/// A remote host must advertise support in its welcome.
+	/// A host that the window reaches through a daemon must advertise support.
 	pub fn supports_space_start_folder(&self, host: hosts::HostId) -> bool {
-		host == hosts::LOCAL
+		hosts::on_this_machine(host)
 			|| self
 				.screen_client(host)
 				.is_some_and(|client| client.level() >= crate::daemon::wire::SESSION_START_FOLDER_LEVEL)
 	}
 
-	/// Sets a session's raw Start folder expression without resolving it.
-	/// Blank input restores inheritance. Returns whether the session exists
-	/// on a host that can keep the override.
+	/// Applies a local edit or an acknowledged daemon edit without resolving
+	/// the raw expression. Blank input restores inheritance.
 	pub(crate) fn set_session_start_folder(&mut self, id: u64, path: &str) -> bool {
 		if !self.supports_space_start_folder(hosts::host_of(id)) {
 			return false;
