@@ -6,14 +6,15 @@ use super::Tern;
 use crate::{
 	browse::Source,
 	daemon::client::{Client, Depth, Listing},
-	session::hosts::{HostState, host_of, on_this_machine},
+	session::hosts::{HostId, HostState, host_of, on_this_machine},
 };
 
 /// The exact Session and host connection an editor opened for.
 pub(in crate::view) struct Target {
-	id:     u64,
-	key:    String,
-	remote: Option<(Client, u64)>,
+	id:          u64,
+	key:         String,
+	opened_host: HostId,
+	remote:      Option<(Client, u64)>,
 }
 
 /// A confirmed draft waiting on the remote host; local saves finish inline.
@@ -40,7 +41,11 @@ impl Target {
 			let (client, connection) = Self::connected(app, id)?;
 			Some((client.clone(), connection))
 		};
-		Ok(Self { id, key: space.key.clone(), remote })
+		Ok(Self { id, key: space.key.clone(), opened_host: app.session.current_host(), remote })
+	}
+
+	pub(in crate::view) fn host_switched(&self, app: &Tern) -> bool {
+		self.opened_host != app.session.current_host()
 	}
 
 	pub(in crate::view) fn source(&self) -> Source {
@@ -109,12 +114,16 @@ impl Target {
 	}
 
 	/// Progress a pending remote save on session/directory wakes.
-	/// `true` means the target host confirmed the mutation.
+	/// `true` means the host confirmed the draft still shown in the editor.
 	pub(in crate::view) fn poll(
 		&self,
 		app: &mut Tern,
 		pending: &mut Option<Save>,
+		same_draft: bool,
 	) -> Result<bool, Error> {
+		if !same_draft && Save::cancel_validation(pending) {
+			return Ok(false);
+		}
 		let Some(save) = pending.take() else {
 			return Ok(false);
 		};
@@ -132,7 +141,7 @@ impl Target {
 				}
 			},
 			Save::Publishing { value, reply } => match reply.try_recv() {
-				Ok(true) => return Ok(true),
+				Ok(true) => return Ok(same_draft),
 				Ok(false) => return Err(Error::NotSaved),
 				Err(flume::TryRecvError::Disconnected) => return Err(Error::Disconnected),
 				Err(flume::TryRecvError::Empty) => {
@@ -145,6 +154,15 @@ impl Target {
 }
 
 impl Save {
+	/// A replaced draft cannot publish a validation that finishes later.
+	pub(in crate::view) fn cancel_validation(pending: &mut Option<Self>) -> bool {
+		if matches!(pending, Some(Self::Validating { .. })) {
+			*pending = None;
+			return true;
+		}
+		false
+	}
+
 	pub(in crate::view) fn value(&self) -> &str {
 		match self {
 			Self::Validating { value, .. } | Self::Publishing { value, .. } => value,

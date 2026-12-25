@@ -1918,7 +1918,7 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		<div class="pop tn-rename tn-session-start-folder" role="dialog" aria-label={title.as_ref()}/>
 	);
 	ui.attach_component_sheets(pop, stencil_kit::POPUP_HOST, &[super::git::DIALOG]);
-	let picker = pathpick::mount_session_folder(app, pop, &pathpick::Opts {
+	let picker = pathpick::mount_expression(app, pop, &pathpick::Opts {
 		value:       &value,
 		placeholder: &label,
 		caption:     Some(&name),
@@ -1926,10 +1926,8 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		inline:      true,
 		source:      target.source(),
 		on_change:   Rc::new(move |app, _| {
-			if let Some(editor) = app.ui.state_mut::<SessionFolder>(pop)
-				&& matches!(editor.pending, Some(Save::Validating { .. }))
-			{
-				editor.pending = None;
+			if let Some(editor) = app.ui.state_mut::<SessionFolder>(pop) {
+				Save::cancel_validation(&mut editor.pending);
 			}
 		}),
 	});
@@ -1959,18 +1957,9 @@ pub fn edit_session_start_folder(app: &mut Tern, id: u64, anchor: NodeId) {
 		super::defer(doc, move |app| cancel_editor(app, pop));
 	});
 	show_editor(app, pop, origin, true);
-	if !crate::session::hosts::on_this_machine(host_of(id)) {
-		use super::services::{Capability, after_views};
-		after_views(app, pop, &[Capability::Browse, Capability::Session], pathpick::poll);
-	}
+	use super::services::{Capability, after_views};
+	after_views(app, pop, &[Capability::Browse, Capability::Session], poll_session_folder);
 	app.ui.focus(input);
-}
-
-/// The live editor's picker, polled with the other mounted path pickers.
-pub(super) fn session_folder_picker(app: &Tern) -> Option<super::git::pathpick::Picker> {
-	app.ui
-		.state::<SessionFolder>(app.menus.editor?)
-		.map(|folder| folder.picker)
 }
 
 fn commit_session_start_folder(app: &mut Tern, pop: NodeId, value: &str) {
@@ -1980,6 +1969,11 @@ fn commit_session_start_folder(app: &mut Tern, pop: NodeId, value: &str) {
 	let Some(mut editor) = app.ui.take_state::<SessionFolder>(pop) else {
 		return;
 	};
+	if editor.target.host_switched(app) {
+		app.ui.set_state(pop, editor);
+		cancel_editor(app, pop);
+		return;
+	}
 	if editor.pending.is_some() {
 		app.ui.set_state(pop, editor);
 		return;
@@ -1997,32 +1991,44 @@ fn commit_session_start_folder(app: &mut Tern, pop: NodeId, value: &str) {
 	}
 }
 
-/// Settles a submission only while its editor is mounted.
-pub(super) fn poll_session_folder_save(app: &mut Tern) {
+/// Settles only the mounted editor's listing and submission, on its captured
+/// host.
+fn poll_session_folder(app: &mut Tern) {
+	use super::git::pathpick;
+
 	let Some(pop) = app.menus.editor else {
 		return;
 	};
-	if !app
-		.ui
-		.state::<SessionFolder>(pop)
-		.is_some_and(|editor| editor.pending.is_some())
-	{
+	let Some(editor) = app.ui.state::<SessionFolder>(pop) else {
+		return;
+	};
+	if editor.target.host_switched(app) {
+		cancel_editor(app, pop);
 		return;
 	}
-	let mut editor = app
-		.ui
-		.take_state::<SessionFolder>(pop)
-		.expect("pending editor");
-	let value = editor.pending.as_ref().expect("pending save").value();
-	let same_draft = app.ui.input_value(editor.picker.input) == value;
-	match editor.target.poll(app, &mut editor.pending) {
-		Ok(true) if same_draft => cancel_editor(app, pop),
-		result => {
-			app.ui.set_state(pop, editor);
-			if let Err(error) = result {
-				error.show(app);
-			}
-		},
+	let picker = editor.picker;
+	if let Some(pending) = &editor.pending {
+		let same_draft = app.ui.input_value(picker.input) == pending.value();
+		let mut editor = app
+			.ui
+			.take_state::<SessionFolder>(pop)
+			.expect("pending editor");
+		let result = editor.target.poll(app, &mut editor.pending, same_draft);
+		app.ui.set_state(pop, editor);
+		match result {
+			Ok(true) => {
+				cancel_editor(app, pop);
+				return;
+			},
+			Err(error) => error.show(app),
+			Ok(false) => {},
+		}
+	}
+	let editor = app.ui.state::<SessionFolder>(pop).expect("live editor");
+	if editor.target.check(app).is_ok() {
+		pathpick::poll_picker(&mut app.ui, picker);
+	} else {
+		pathpick::invalidate_remote(&mut app.ui, picker);
 	}
 }
 

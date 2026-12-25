@@ -39,7 +39,10 @@ use stencil_kit::{
 use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag, ui};
 use tern_icons::Icon;
 
-use crate::{browse::Source, daemon::client::Depth, view::Tern};
+use crate::{
+	browse::{RemoteChildren, Source, matching_children},
+	view::Tern,
+};
 
 /// Most entries listed at once.
 const LIMIT: usize = 120;
@@ -171,14 +174,6 @@ pub fn complete(text: &str, entry: &Entry) -> String {
 /// Called after the user edits or completes a picker's text.
 pub type OnChange = Rc<dyn Fn(&mut Tern, &str)>;
 
-/// A remote listing a picker waits for.
-struct Pending {
-	/// The listing.
-	listing: crate::daemon::client::Listing,
-	/// The entries that arrived so far.
-	listed:  Vec<crate::browse::Entry>,
-}
-
 /// The host's registration for a mounted picker.
 #[derive(Clone, Copy)]
 pub struct Picker {
@@ -187,27 +182,27 @@ pub struct Picker {
 }
 
 struct Listing {
-	root:       NodeId,
-	kind:       Kind,
-	source:     Source,
-	session_folder: bool,
-	on_change:  OnChange,
+	root:           NodeId,
+	kind:           Kind,
+	source:         Source,
+	literal_remote: bool,
+	on_change:      OnChange,
 	/// The folder part and name prefix last listed ([`split`]).
-	asked:      (String, String),
+	asked:          (String, String),
 	/// That folder as its arrived listing named it.
-	here:       String,
+	here:           String,
 	/// The entries of `asked`; none from another folder.
-	entries:    Vec<Entry>,
+	entries:        Vec<Entry>,
 	/// `entries` are every match, so a longer prefix only narrows them.
-	whole:      bool,
+	whole:          bool,
 	/// The listing for `asked` has not arrived.
-	waiting:    bool,
+	waiting:        bool,
 	/// Tab waits for that listing.
-	held:       bool,
-	completion: Option<Completion>,
+	held:           bool,
+	completion:     Option<Completion>,
 	/// Enter completes only after the user moved the highlight.
-	navigated:  bool,
-	pending:    Option<Pending>,
+	navigated:      bool,
+	pending:        Option<RemoteChildren>,
 }
 
 impl Listing {
@@ -246,16 +241,12 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 	mount_picker(app, parent, opts, false)
 }
 
-/// Mounts the editor whose input is a path expression on the target host.
-pub(in crate::view) fn mount_session_folder(
-	app: &mut Tern,
-	parent: NodeId,
-	opts: &Opts<'_>,
-) -> Picker {
+/// Mounts a picker whose remote directory part is a host-native expression.
+pub(in crate::view) fn mount_expression(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 	mount_picker(app, parent, opts, true)
 }
 
-fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, session_folder: bool) -> Picker {
+fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, literal_remote: bool) -> Picker {
 	let doc = &mut app.ui;
 	let root = doc.create(Tag::Div);
 	doc.append(parent, root);
@@ -293,7 +284,7 @@ fn mount_picker(app: &mut Tern, parent: NodeId, opts: &Opts<'_>, session_folder:
 		root,
 		kind: opts.kind,
 		source: opts.source.clone(),
-		session_folder,
+		literal_remote,
 		on_change: opts.on_change.clone(),
 		asked: Default::default(),
 		here: String::new(),
@@ -436,14 +427,12 @@ fn fill(doc: &mut Document, input: NodeId, picker: &mut Listing) {
 		});
 	}
 	if let Source::Remote(client) = &picker.source {
-		let depth = Depth::Children { hidden: prefix.starts_with('.') };
-		let path = if picker.session_folder {
+		let path = if picker.literal_remote {
 			std::borrow::Cow::Borrowed(picker.asked.0.trim())
 		} else {
 			dir_path.to_string_lossy()
 		};
-		let listing = client.list_dir(&path, depth, picker.kind == Kind::Dir);
-		picker.pending = Some(Pending { listing, listed: Vec::new() });
+		picker.pending = Some(RemoteChildren::new(client, &path, &prefix, picker.kind == Kind::Dir));
 		return;
 	}
 	#[cfg(native)]
@@ -522,61 +511,71 @@ fn arrive(
 
 /// Shows remote listings that finished in the pickers waiting for them.
 pub fn poll(app: &mut Tern) {
-	crate::view::menus::poll_session_folder_save(app);
-	let editor = crate::view::menus::session_folder_picker(app);
 	let doc = &mut app.ui;
-	for &Picker { input } in app
-		.git
-		.dialog
-		.pickers
-		.iter()
-		.chain(&app.prefs.git.pickers)
-		.chain(editor.iter())
-	{
-		let Some(pending) = doc
-			.state_mut::<Listing>(input)
-			.and_then(|p| p.pending.as_mut())
-		else {
-			continue;
-		};
-		let (more, done) = pending.listing.drain();
-		pending.listed.extend(more);
-		if !done {
-			continue;
-		}
-		let mut picker = doc.take_state::<Listing>(input).expect("pending picker");
-		let pending = picker.pending.take().expect("pending listing");
-		let want = picker.asked.1.to_lowercase();
-		let kind = picker.kind;
-		let mut entries: Vec<_> = pending
-			.listed
-			.into_iter()
-			.filter(|e| e.name().to_lowercase().starts_with(&want))
-			.filter(|e| e.dir || kind == Kind::File)
+	for &picker in app.git.dialog.pickers.iter().chain(&app.prefs.git.pickers) {
+		poll_picker(doc, picker);
+	}
+}
+
+/// Settles the listing of a mounted picker owned by another surface.
+pub(in crate::view) fn poll_picker(doc: &mut Document, Picker { input }: Picker) {
+	let Some(pending) = doc
+		.state_mut::<Listing>(input)
+		.and_then(|p| p.pending.as_mut())
+	else {
+		return;
+	};
+	if !pending.drain() {
+		return;
+	}
+	let mut picker = doc.take_state::<Listing>(input).expect("pending picker");
+	let pending = picker.pending.take().expect("pending listing");
+	let mut entries: Vec<_> =
+		matching_children(&pending.entries, &picker.asked.1, picker.kind == Kind::Dir)
 			.map(|e| Entry { name: e.name().to_owned(), dir: e.dir, repo: false })
 			.collect();
-		entries.sort_by(|a, b| {
-			b.dir
-				.cmp(&a.dir)
-				.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-		});
-		entries.truncate(LIMIT);
-		let here = pending.listing.root().unwrap_or_else(|| {
-			let (dir, _) = split(doc.input_value(input));
-			expand(&dir, Some(Path::new("~"))).display().to_string()
-		});
-		let missing = pending.listing.error().map(|error| {
-			if picker.session_folder {
-				if pending.listing.root().is_none() {
-					return tr!("cli.session_hosts.the_host_is_not_connected").into_owned();
-				}
-				return tr!("git.pathpick.value_does_not_exist", value = &here);
+	entries.sort_by(|a, b| {
+		b.dir
+			.cmp(&a.dir)
+			.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+	});
+	entries.truncate(LIMIT);
+	let root = pending.listing.root();
+	let missing_root = root.is_none();
+	let here = root.unwrap_or_else(|| {
+		let (dir, _) = split(doc.input_value(input));
+		expand(&dir, Some(Path::new("~"))).display().to_string()
+	});
+	let missing = pending.listing.error().map(|error| {
+		if picker.literal_remote {
+			if missing_root {
+				return tr!("cli.session_hosts.the_host_is_not_connected").into_owned();
 			}
-			error
-		});
-		arrive(doc, input, &mut picker, entries, &here, false, missing);
-		doc.set_state(input, picker);
-	}
+			return tr!("git.pathpick.value_does_not_exist", value = &here);
+		}
+		error
+	});
+	arrive(doc, input, &mut picker, entries, &here, false, missing);
+	doc.set_state(input, picker);
+}
+
+/// Drops suggestions and in-flight results from a no-longer-current host.
+pub(in crate::view) fn invalidate_remote(doc: &mut Document, Picker { input }: Picker) {
+	doc.with_node_state(input, |doc, picker: &mut Listing| {
+		if picker.pending.take().is_none() && picker.entries.is_empty() {
+			return;
+		}
+		picker.held = false;
+		arrive(
+			doc,
+			input,
+			picker,
+			Vec::new(),
+			"",
+			false,
+			Some(tr!("cli.session_hosts.the_host_is_not_connected").into_owned()),
+		);
+	});
 }
 
 /// The popup retains its completion list across edits. Its listbox owns the
