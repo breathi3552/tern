@@ -1440,23 +1440,18 @@ fn themes_round_trip_and_a_spawn_without_one_takes_the_daemons() {
 
 #[test]
 fn spawn_session_folder_is_optional_on_the_wire() {
-	// Request.spawn (field 2), with pane 1 and cwd "/tmp".
-	let legacy = Bytes::from_static(b"\x12\x08\x08\x01\x12\x04/tmp");
-	let Ok(Request::Spawn(spawn)) = Request::decode(legacy.clone()) else {
-		panic!("legacy spawn should decode");
-	};
-	assert_eq!(spawn.cwd, "/tmp");
-	assert_eq!(spawn.folder_of, None);
-	assert_eq!(Request::Spawn(spawn).encode().as_slice(), legacy.as_ref());
-
-	// Field 13 carries the host-local Session id; older daemons still see "~".
-	let current = Bytes::from_static(b"\x12\x07\x08\x01\x12\x01~\x68\x2a");
-	let Ok(Request::Spawn(spawn)) = Request::decode(current.clone()) else {
-		panic!("session Start folder spawn should decode");
-	};
-	assert_eq!(spawn.cwd, "~");
-	assert_eq!(spawn.folder_of, Some(42));
-	assert_eq!(Request::Spawn(spawn).encode().as_slice(), current.as_ref());
+	// Field 13 carries the host-local Session ID. Old frames omit it.
+	for (bytes, cwd, folder) in [
+		(&b"\x12\x08\x08\x01\x12\x04/tmp"[..], "/tmp", None),
+		(&b"\x12\x07\x08\x01\x12\x01~\x68\x2a"[..], "~", Some(42)),
+	] {
+		let Ok(Request::Spawn(spawn)) = Request::decode(Bytes::from_static(bytes)) else {
+			panic!("expected a Spawn frame");
+		};
+		assert_eq!(spawn.cwd, cwd);
+		assert_eq!(spawn.folder_of, folder);
+		assert_eq!(Request::Spawn(spawn).encode().as_slice(), bytes);
+	}
 }
 
 #[test]

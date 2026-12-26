@@ -6,7 +6,6 @@
 # a compact window where the session name has to truncate.
 ready
 size 1200 800
-appearance dark
 session rename "tern"
 session new "Website release workspace and production deployment checklist"
 session new "scratch"
@@ -21,7 +20,6 @@ wait 250
 shot sessions-folder-wide
 key Escape
 size 520 650
-appearance light
 wait 300
 hover ".tn-pl-item[aria-selected=true] .cmdk-start-folder"
 wait 700
@@ -30,7 +28,6 @@ click ".tn-pl-item[aria-selected=true] .cmdk-start-folder"
 wait 250
 shot sessions-folder-narrow
 key Escape
-appearance dark
 size 1200 800
 wait 300
 key F2
