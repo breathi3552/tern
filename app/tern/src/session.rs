@@ -2003,7 +2003,8 @@ impl Session {
 		self.place_tab(self.space, pane);
 	}
 
-	/// The current or last directory to inherit; otherwise the launch supplies its default.
+	/// The current or last directory to inherit; otherwise the launch supplies
+	/// its default.
 	fn tab_dir(&self) -> Option<PathBuf> {
 		let inherited = match self.settings.new_tabs {
 			TabDir::Home => None,
