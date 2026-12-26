@@ -404,8 +404,11 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 	let remote_host = model.remote_host;
 	let host = remote_host.and_then(|id| model.hosts.iter().find(|host| host.id == id));
 
-	let host =
-		host.map_or_else(hosts::this_machine, |host| std::borrow::Cow::Borrowed(host.name.as_str()));
+	let host = if let Some(host) = host {
+		std::borrow::Cow::Borrowed(host.name.as_str())
+	} else {
+		hosts::this_machine()
+	};
 	let hint =
 		stencil_i18n::tr!("prefs.pages.where_new_windows_and_sessions_on_host", host = host.as_ref());
 	let label = stencil_i18n::tr!("prefs.pages.global_start_folder");
