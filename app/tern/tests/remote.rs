@@ -1108,10 +1108,10 @@ fn view_until<T>(app: &mut Tern, what: &str, mut probe: impl FnMut(&mut Tern) ->
 	}
 }
 
-fn desktop_key(app: &mut Tern, key: stencil_ui::Key, mods: stencil_ui::Modifiers) {
+fn desktop_key(app: &mut Tern, key: stencil_ui::Key) {
 	app.ui.handle_input(stencil_ui::InputEvent::KeyDown {
 		key,
-		mods,
+		mods: Default::default(),
 		repeat: false,
 		physical: Default::default(),
 	});
@@ -1144,7 +1144,7 @@ fn expect_remote_start_folder(app: &mut Tern, host: HostId, expected: &Path) {
 
 #[test]
 fn desktop_remote_session_start_folder() {
-	use stencil_ui::{Key, Modifiers};
+	use stencil_ui::{EditCommand, InputEvent, Key};
 	use tern::settings::TabDir;
 
 	let (_tmp, dir) = scratch();
@@ -1170,9 +1170,10 @@ fn desktop_remote_session_start_folder() {
 		[("~/proj", &project), (r"one\two", &literal), ("~", &home), ("   ", &global)]
 	{
 		view::commands::Command::SetSessionStartFolder.run(&mut app);
-		desktop_key(&mut app, Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
+		let editor = app.ui.top_layer().expect("folder editor");
 		app.ui
-			.handle_input(stencil_ui::InputEvent::Text(input.into()));
+			.handle_input(InputEvent::Command(EditCommand::SelectAll));
+		app.ui.handle_input(InputEvent::Text(input.into()));
 		let now = app.ui.now;
 		stencil_window::update(&mut app, now);
 		if input == "~/proj" {
@@ -1186,14 +1187,21 @@ fn desktop_remote_session_start_folder() {
 					.any(|&row| app.ui.text_content(row) == "project folder")
 					.then_some(())
 			});
-			desktop_key(&mut app, Key::Down, Modifiers::default());
-			desktop_key(&mut app, Key::Enter, Modifiers::default());
+			desktop_key(&mut app, Key::Down);
+			desktop_key(&mut app, Key::Enter);
 			let input = app.ui.focused().expect("completion keeps editing");
 			assert_eq!(app.ui.input_value(input), "~/project folder/");
 		}
-		desktop_key(&mut app, Key::Enter, Modifiers::default());
+		desktop_key(&mut app, Key::Enter);
 		// Launch immediately; waiting for a sync first would mask a stale layout.
 		expect_remote_start_folder(&mut app, host, expected);
+		// Finish the exit on the virtual clock before reopening the editor.
+		let deadline = app.ui.now + 1000.0;
+		while app.ui.contains(editor) {
+			let now = app.ui.now + 1000.0 / 60.0;
+			assert!(now < deadline, "folder editor did not close");
+			stencil_window::update(&mut app, now);
+		}
 	}
 }
 
