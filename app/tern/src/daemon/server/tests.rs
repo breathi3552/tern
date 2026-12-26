@@ -1473,7 +1473,8 @@ fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
 		});
 		if every {
 			let _second = folder_window(&mut daemon, 2, wire::VERSION, "2", false);
-			let web = json!({"id": 2, "key": "web", "name": "Web"});
+			// Keep the empty window even when its folder is cleared.
+			let web = json!({"id": 2, "key": "web", "name": "Web", "locked": true});
 			legacy["spaces"].as_array_mut().unwrap().push(web.clone());
 			let mut other = json!({"space": 2, "spaces": [web]});
 			other["spaces"][0]["start_folder"] = json!("/srv/web");
