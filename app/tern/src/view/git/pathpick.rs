@@ -760,6 +760,11 @@ fn render(
 		</div>
 	);
 	let Some(popup) = popup else { return };
+	// The expression editor closes on blur. Touch capture must see its
+	// suggestions as accessories before the completion handles PointerDown.
+	if picker.on_change.is_none() && picker.suggestions.is_none() {
+		doc.set_attr(popup, "data-preserve-focus", "");
+	}
 	let completion = *doc
 		.component_state::<Completion>(popup)
 		.expect("mounted path completions");
