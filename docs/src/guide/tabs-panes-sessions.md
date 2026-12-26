@@ -161,8 +161,7 @@ Enter `~` to use that folder even if the global default points elsewhere.
 If the path isn't a directory at launch, Tern warns you and uses your
 home folder without changing the saved path.
 
-The setting survives renames and restarts, even for an empty session.
-It doesn't move existing tabs or carry over to a new session of the same name.
+Renaming or restarting a session keeps its folder. Existing tabs stay where they are.
 
 ## The session daemon
 
