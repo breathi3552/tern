@@ -1,5 +1,5 @@
 # The same remote Session on a phone and in a tablet's wider layout.
-# Keep the draft visible and show an error when its host is offline.
+# Lose the connection while browsing: discard stale suggestions before Done.
 size 390 844 3
 phone
 home-indicator 34
@@ -17,13 +17,10 @@ shot phone-remote-session-start-folder
 click "#tn-ph-session-folder-input"
 commit "~"
 remote state folder-box failed The connection went away
-expect-node "#tn-ph-session-folder .ps-note"
-click "#tn-ph-session-folder-done"
-expect-node "#tn-ph-session-folder [role=alert]"
+expect-node "#tn-ph-session-folder:has(.ps-note):not(:has(.ph-session-folder-suggestion))"
 shot phone-remote-session-start-folder-offline
-key Escape
-wait 500
-key Escape
+click "#tn-ph-session-folder-done"
+expect-node ".ps-sheet[aria-hidden='true']:has(#tn-ph-session-folder), #tn-ps-scrim[hidden]"
 wait 500
 remote state folder-box connected
 size 1280 800 2
