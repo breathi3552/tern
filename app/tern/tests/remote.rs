@@ -1119,25 +1119,27 @@ fn desktop_key(app: &mut Tern, key: stencil_ui::Key, mods: stencil_ui::Modifiers
 	stencil_window::update(app, now);
 }
 
-fn expect_remote_start_folder(app: &mut Tern, host: HostId, home_suffix: &str) {
+fn expect_remote_start_folder(app: &mut Tern, host: HostId, expected: &Path) {
 	let previous = app.session.focus_id();
 	app.session.new_tab();
 	let pane = app.session.focus_id().expect("new tab");
 	assert_ne!(Some(pane), previous);
 	view_until(app, "the new tab's shell", |app| app.session.pane(pane)?.term.as_ref().map(|_| ()));
 	assert_eq!(host_of(pane), host, "the new shell runs on the target host");
+	// The login shell's HOME can differ from the test daemon's home.
+	let path = tern::browse::quote(expected.to_str().expect("UTF-8 test directory"));
 	type_into(
 		&mut app.session,
 		pane,
 		&format!(
-			"if [ \"$PWD\" = \"$HOME{home_suffix}\" ]; then d=ok; else d=wrong; fi; printf \
-			 'tern-start-dir:%s\\n' \"$d\"\r"
+			"if [ \"$PWD\" = {path} ]; then d=ok; else d=wrong; fi; printf 'tern-start-dir:%s\\n' \
+			 \"$d\"\r"
 		),
 	);
 	let output = wait_pane(&mut app.session, pane, "the shell's cwd check", |text| {
 		text.contains("tern-start-dir:ok") || text.contains("tern-start-dir:wrong")
 	});
-	assert!(output.contains("tern-start-dir:ok"), "expected $HOME{home_suffix}: {output}");
+	assert!(output.contains("tern-start-dir:ok"), "expected {expected:?}: {output}");
 }
 
 #[test]
@@ -1149,9 +1151,12 @@ fn desktop_remote_session_start_folder() {
 	let me = key(&dir.join("id_me"));
 	authorize(&dir, &[&me]);
 	let home = dir.join("home");
-	std::fs::create_dir_all(home.join("global")).unwrap();
-	std::fs::create_dir(home.join("project folder")).unwrap();
-	std::fs::create_dir(home.join(r"one\two")).unwrap();
+	let global = home.join("global");
+	let project = home.join("project folder");
+	let literal = home.join(r"one\two");
+	for folder in [&global, &project, &literal] {
+		std::fs::create_dir_all(folder).unwrap();
+	}
 	std::fs::create_dir(dir.join("server")).expect("host config");
 	std::fs::write(dir.join("server/settings.json"), r#"{"start_folder":"~/global"}"#)
 		.expect("host settings");
@@ -1160,9 +1165,9 @@ fn desktop_remote_session_start_folder() {
 	app.session.settings.new_tabs = TabDir::Home;
 	app.session.settings.new_blocks = NewBlocks::Shell;
 	let host = attach(&mut app, &dir, &server);
-	expect_remote_start_folder(&mut app, host, "/global");
-	for (input, suffix) in
-		[("~/proj", "/project folder"), (r"one\two", r"/one\two"), ("~", ""), ("   ", "/global")]
+	expect_remote_start_folder(&mut app, host, &global);
+	for (input, expected) in
+		[("~/proj", &project), (r"one\two", &literal), ("~", &home), ("   ", &global)]
 	{
 		view::commands::Command::SetSessionStartFolder.run(&mut app);
 		desktop_key(&mut app, Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
@@ -1188,7 +1193,7 @@ fn desktop_remote_session_start_folder() {
 		}
 		desktop_key(&mut app, Key::Enter, Modifiers::default());
 		// Launch immediately; waiting for a sync first would mask a stale layout.
-		expect_remote_start_folder(&mut app, host, suffix);
+		expect_remote_start_folder(&mut app, host, expected);
 	}
 }
 
