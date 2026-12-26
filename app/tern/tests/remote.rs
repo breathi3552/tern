@@ -1119,9 +1119,20 @@ fn desktop_key(app: &mut Tern, key: stencil_ui::Key, mods: stencil_ui::Modifiers
 	stencil_window::update(app, now);
 }
 
+fn probe_editor(app: &Tern) -> (String, String) {
+	let focus = app.ui.focused();
+	(format!("{focus:?}"), focus.map(|id| app.ui.input_value(id).to_owned()).unwrap_or_default())
+}
+
+fn probe_frame(app: &mut Tern, step: f64) {
+	let now = app.ui.now + step;
+	stencil_window::update(app, now);
+}
+
 fn expect_remote_start_folder(app: &mut Tern, host: HostId, expected: &Path) {
 	let previous = app.session.focus_id();
 	app.session.new_tab();
+	let session = format!("{:?}", app.session.space_of(app.session.space));
 	let pane = app.session.focus_id().expect("new tab");
 	assert_ne!(Some(pane), previous);
 	view_until(app, "the new tab's shell", |app| app.session.pane(pane)?.term.as_ref().map(|_| ()));
@@ -1139,6 +1150,9 @@ fn expect_remote_start_folder(app: &mut Tern, host: HostId, expected: &Path) {
 	let output = wait_pane(&mut app.session, pane, "the shell's cwd check", |text| {
 		text.contains("tern-start-dir:ok") || text.contains("tern-start-dir:wrong")
 	});
+	let case = serde_json::json!({"expected": expected, "pane": pane, "session": session, "shell": output});
+	std::fs::write(PathBuf::from(std::env::var_os("LINUX_PROBE").unwrap()).join(format!("shell-{pane}.json")),
+		case.to_string() + "\n").unwrap();
 	assert!(output.contains("tern-start-dir:ok"), "expected {expected:?}: {output}");
 }
 
@@ -1166,15 +1180,37 @@ fn desktop_remote_session_start_folder() {
 	app.session.settings.new_blocks = NewBlocks::Shell;
 	let host = attach(&mut app, &dir, &server);
 	expect_remote_start_folder(&mut app, host, &global);
-	for (input, expected) in
-		[("~/proj", &project), (r"one\two", &literal), ("~", &home), ("   ", &global)]
-	{
+	let mode = std::env::var("MODE").unwrap();
+	let probe = PathBuf::from(std::env::var_os("LINUX_PROBE").unwrap());
+	let mut cases = [("~/proj", &project), (r"one\two", &literal), ("~", &home), ("   ", &global)];
+	if mode == "reverse" { cases.swap(0,1); }
+	if mode == "simple" { cases[1] = ("global", &global); }
+	for (index,(input,expected)) in cases.into_iter().enumerate() {
+		if index > 0 {
+			match mode.as_str() {
+				"frame" => probe_frame(&mut app, 0.0),
+				"advance" => probe_frame(&mut app, 500.0),
+				"poll" => { app.poll(); app.render(); },
+				_ => (),
+			}
+		}
 		view::commands::Command::SetSessionStartFolder.run(&mut app);
-		desktop_key(&mut app, Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
+		let open = probe_editor(&app);
+		if mode == "mount" { probe_frame(&mut app, 16.0); }
+		if mode == "select" {
+			let node = app.ui.focused().expect("input");
+			let end = app.ui.input_value(node).chars().count();
+			app.ui.select_input_range(node, 0, end);
+		} else {
+			desktop_key(&mut app, Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
+		}
+		let select = probe_editor(&app);
 		app.ui
 			.handle_input(stencil_ui::InputEvent::Text(input.into()));
+		let typed = probe_editor(&app);
 		let now = app.ui.now;
 		stencil_window::update(&mut app, now);
+		let updated = probe_editor(&app);
 		if input == "~/proj" {
 			view_until(&mut app, "remote completion", |app| {
 				let rows = app
@@ -1191,9 +1227,23 @@ fn desktop_remote_session_start_folder() {
 			let input = app.ui.focused().expect("completion keeps editing");
 			assert_eq!(app.ui.input_value(input), "~/project folder/");
 		}
+		if mode == "before-enter" { probe_frame(&mut app, 500.0); }
+		let before = probe_editor(&app);
 		desktop_key(&mut app, Key::Enter, Modifiers::default());
-		// Launch immediately; waiting for a sync first would mask a stale layout.
-		expect_remote_start_folder(&mut app, host, expected);
+		let saved = app.session.space_of(app.session.space).cloned();
+		let submitted = probe_editor(&app);
+		if mode == "publish" { app.session.publish(); }
+		if mode == "after-enter" { probe_frame(&mut app, 16.0); }
+		let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+			expect_remote_start_folder(&mut app, host, expected);
+		}));
+		let report = serde_json::json!({
+			"input": input, "open": open, "select": select, "typed": typed, "updated": updated,
+			"before_enter": before, "after_enter": submitted, "saved": format!("{saved:?}"),
+			"passed": outcome.is_ok(),
+		});
+		std::fs::write(probe.join(format!("case-{index}.json")),report.to_string()+"\n").unwrap();
+		if let Err(panic) = outcome { std::panic::resume_unwind(panic); }
 	}
 }
 

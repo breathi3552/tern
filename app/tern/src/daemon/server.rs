@@ -2560,6 +2560,7 @@ impl Daemon {
 			},
 			Request::Spawn(mut spawn) => {
 				self.spend(from);
+				let observed = spawn.folder_of.and_then(|id| self.session_start_folder(from, id));
 				if let Some(session) = spawn.folder_of {
 					let cwd = Settings::start_folder_for(
 						self.session_start_folder(from, session).as_deref(),
@@ -2569,6 +2570,14 @@ impl Daemon {
 					spawn.cwd = cwd.to_string_lossy().into_owned();
 				}
 				self.spawn(from, &spawn, false, 0);
+				if let Some(dir) = std::env::var_os("LINUX_PROBE") {
+					let sample = serde_json::json!({
+						"pane": spawn.pane, "session": spawn.folder_of, "stored": observed,
+						"requested_cwd": spawn.cwd,
+					});
+					std::fs::write(std::path::PathBuf::from(dir).join(format!("spawn-{}.json", spawn.pane)),
+						sample.to_string() + "\n").unwrap();
+				}
 			},
 			Request::RestartPane { id, spawn } => {
 				self.spend(from);
@@ -4233,6 +4242,11 @@ impl Daemon {
 		} else {
 			expand_home(&spawn.cwd)
 		});
+		if let Some(dir) = std::env::var_os("LINUX_PROBE") {
+			let sample = serde_json::json!({"pane": spawn.pane, "spawn_cwd": cwd});
+			std::fs::write(std::path::PathBuf::from(dir).join(format!("cwd-{}.json", spawn.pane)),
+				sample.to_string() + "\n").unwrap();
+		}
 		let mut env = vec![
 			(String::from(IDENTITY_ENV), identity.to_env()),
 			(String::from(PANE_ENV), spawn.pane.to_string()),
