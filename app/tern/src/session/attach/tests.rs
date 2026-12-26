@@ -381,8 +381,14 @@ fn a_pane_whose_restore_panics_is_skipped_and_the_others_restore() {
 fn a_session_whose_only_pane_fails_to_restore_keeps_a_fresh_tab() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let mut s = attached(dir.path());
+	let foreground = s.space;
+	s.set_session_start_folder(foreground, &dir.path().to_string_lossy());
 	let space = s.new_space(Some(String::from("solo")));
 	let only = s.focus_id().expect("its first tab has a pane");
+	let project = dir.path().join("project");
+	std::fs::create_dir(&project).expect("project");
+	s.set_session_start_folder(space, &project.to_string_lossy());
+	s.switch_space(foreground);
 	let saved = s.structure(LOCAL);
 
 	crate::unwind::trip("adopt", only);
@@ -392,7 +398,7 @@ fn a_session_whose_only_pane_fails_to_restore_keeps_a_fresh_tab() {
 	let tabs: Vec<&Tab> = s.tabs.iter().filter(|t| t.space == space).collect();
 	assert_eq!(tabs.len(), 1, "a fresh tab in place of the closed one");
 	assert!(!tabs[0].root.leaves().contains(&only));
-	assert!(s.pane(tabs[0].focus).is_some(), "its pane exists");
+	assert_eq!(s.pane(tabs[0].focus).expect("replacement pane").dir.path, project);
 	let published = s.structure(LOCAL);
 	for x in &published.spaces {
 		assert!(

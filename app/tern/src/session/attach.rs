@@ -2490,13 +2490,8 @@ impl Session {
 			if self.space_of(space).is_none() || self.tabs.iter().any(|t| t.space == space) {
 				continue;
 			}
-			let cwd = if host_of(space) == LOCAL {
-				self.local_home()
-			} else {
-				hosts::remote_home()
-			};
 			tracing::warn!(space, "session of missing panes alone given a fresh tab");
-			self.open_tab(space, cwd);
+			self.open_tab(space, None);
 		}
 	}
 
