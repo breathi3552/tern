@@ -1540,19 +1540,16 @@ impl Session {
 		cwd: impl Into<Option<PathBuf>>,
 		into: Option<usize>,
 	) -> u64 {
-		match blocks.kind() {
-			Some(kind) => {
-				let command = self.command(kind);
-				self.add_pane_on(space, cwd, command, None, into)
-			},
-			None => {
-				let id = self.id_on(hosts::host_of(space));
-				self.push_pane(Pane {
-					body: Body::Chooser,
-					..self.launch_pane(id, space, cwd.into(), None)
-				});
-				id
-			},
+		if let Some(kind) = blocks.kind() {
+			let command = self.command(kind);
+			self.add_pane_on(space, cwd, command, None, into)
+		} else {
+			let id = self.id_on(hosts::host_of(space));
+			self.push_pane(Pane {
+				body: Body::Chooser,
+				..self.launch_pane(id, space, cwd.into(), None)
+			});
+			id
 		}
 	}
 

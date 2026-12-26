@@ -77,7 +77,7 @@ impl Editor {
 			{
 				ev.prevent();
 				ev.stop();
-				view::defer(doc, move |app| Editor::save(app, owner));
+				view::defer(doc, move |app| Self::save(app, owner));
 			}
 		});
 	}
