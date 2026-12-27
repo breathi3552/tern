@@ -276,8 +276,8 @@ pub(super) fn patch_item(
 	);
 }
 
-/// Session `id`'s actions (its drawer head's `⋯`): rename, note, lock, move,
-/// close.
+/// Session `id`'s actions (its drawer head's `⋯`): rename, start folder,
+/// note, lock, move, close.
 pub fn session_actions(app: &mut Tern, id: u64) {
 	let Some(space) = app.session.space_of(id) else {
 		return;
@@ -310,6 +310,16 @@ pub fn session_actions(app: &mut Tern, id: u64) {
 					});
 				})
 				.mount(ui, group);
+			let folder = Row::new(tr!("core.commands.set_session_start_folder"))
+				.icon(Icon::FolderOpen)
+				.chevron()
+				.key("set-session-start-folder")
+				.mount(ui, group);
+			ui.on_event(folder, EventKind::Click, move |doc, _| {
+				crate::view::defer(doc, move |app| {
+					super::phone_start_folder::push(app, id, parts, folder);
+				});
+			});
 			Row::new(tr!("phone.switch.session_note"))
 				.icon(Icon::Note)
 				.on_click(move |doc| {

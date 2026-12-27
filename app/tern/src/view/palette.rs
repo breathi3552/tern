@@ -15,13 +15,12 @@
 //! sessions with their tab counts, plus a row creating one named after the
 //! query, so ↵ switches or creates, then the hosts to switch to. Its footer
 //! teaches the switcher's chord (the keymap's, `⌃⌘K` by default) for those
-//! who came by the button. A session row, here and in All, shows rename
-//! and close buttons while selected or hovered; on the selected one F2
-//! renames ([`RENAME`]) and ⇧⌘⌫ closes it ([`CLOSE`]), through
-//! [`super::guard`] as Close session does. The rename field opens over the
-//! list, which stays open. A remote host's row, here and in the host
-//! switcher (⌃⌘H), has a Disconnect button the same way, and ⇧⌘⌫ on the
-//! selected one disconnects ([`host_buttons`]).
+//! who came by the button. A session row, here and in All, shows rename,
+//! start folder and close buttons while selected or hovered. F2 renames,
+//! F3 edits the start folder and ⇧⌘⌫ closes through [`super::guard`].
+//! Both editors open over the list, which stays open. A remote host's row,
+//! here and in the host switcher (⌃⌘H), has a Disconnect button the same way,
+//! and ⇧⌘⌫ on the selected one disconnects ([`host_buttons`]).
 //!
 //! The Panes scope (⌃⌥⌘K, Find pane in all sessions…) lists every
 //! session's panes under their session's name, sessions in switcher order;
@@ -113,6 +112,9 @@ const KEYWORD_COST: f64 = 4.0;
 
 /// The selected session row's rename key.
 const RENAME: &str = "f2";
+
+/// The selected session row's start-folder key (not a global binding).
+const EDIT_START_FOLDER: &str = "f3";
 
 /// The selected session row's close key and a remote host row's disconnect
 /// key (PCs: Ctrl+Shift+Backspace); no text field edits with it, where ⌘⌫
@@ -610,6 +612,8 @@ enum PaletteAct {
 	Scope(Scope),
 	/// Rename session `id` in its row.
 	Rename(u64, NodeId),
+	/// Edit session `id`'s start folder under its row.
+	EditStartFolder(u64, NodeId),
 	/// Close session `id`.
 	CloseSpace(u64),
 	/// Disconnect remote host `id`.
@@ -1042,6 +1046,7 @@ fn act(app: &mut Tern, act: PaletteAct) {
 		PaletteAct::Scope(scope) => set_scope(app, scope),
 		PaletteAct::Rename(id, row) if app.ui.contains(row) => rename_space(app, id, row),
 		PaletteAct::Rename(..) => {},
+		PaletteAct::EditStartFolder(id, row) => edit_space_start_folder(app, id, row),
 		PaletteAct::CloseSpace(id) => close_space(app, id),
 		PaletteAct::Disconnect(id) => super::hosts::disconnect(app, id),
 		PaletteAct::Avatar { tile, name, email } => {
@@ -2663,6 +2668,7 @@ fn space_buttons(doc: &mut Document, root: NodeId, id: u64, name: &str) {
 		"core.palette.rename_session_value1",
 		value1 = stencil_i18n::Arg::display(&(super::keymap::chord_label(RENAME)))
 	);
+	let start_folder = Command::SetSessionStartFolder.label();
 	let close = format!("{}  {}", Command::CloseSession.label(), super::keymap::chord_label(CLOSE));
 	ui!(retain doc, root =>
 		<span class="tn-pl-acts" on:pointerdown={|_, ev| ev.keep_focus()}>
@@ -2672,6 +2678,12 @@ fn space_buttons(doc: &mut Document, root: NodeId, id: u64, name: &str) {
 					ev.stop();
 					doc.emit(ev.current, PaletteAct::Rename(id, root));
 				}}><i:pen/></button>
+			<button class="icon-btn cmdk-start-folder" title={start_folder.as_ref()}
+				aria-label={start_folder.as_ref()}
+				on:click={move |doc, ev| {
+					ev.stop();
+					doc.emit(ev.current, PaletteAct::EditStartFolder(id, root));
+				}}><i:folder-open/></button>
 			<button class="icon-btn danger" title={close}
 				aria-label={stencil_i18n::tr!("core.palette.close_name", name = name)}
 				on:click={move |doc, ev| {
@@ -2719,19 +2731,28 @@ fn rename_space(app: &mut Tern, id: u64, row: NodeId) {
 	super::menus::rename_session(app, id, row);
 }
 
+/// Keep the palette open and return focus to its query when the editor closes.
+fn edit_space_start_folder(app: &mut Tern, id: u64, row: NodeId) {
+	if is_open(app) && app.ui.is_attached(row) {
+		let input = app.palette.controller().input;
+		app.ui.focus(input);
+		super::menus::edit_session_start_folder(app, id, row);
+	}
+}
+
 /// Closes session `id` as Close session does ([`super::guard::close`]: a
 /// locked one refuses, Confirm before closing may ask); the list follows.
 fn close_space(app: &mut Tern, id: u64) {
 	super::guard::close(app, super::guard::Target::Space(id));
 }
 
-/// Runs the selected row's keys: a session's [`RENAME`] and [`CLOSE`], and
-/// [`CLOSE`] on a remote host's row in the host switcher, which disconnects
-/// it. Whether `ev` was one of them.
+/// Runs the selected row's keys: editing or closing a session, or
+/// disconnecting a remote host. Returns whether the row handled the key.
 fn row_key(doc: &mut Document, ev: &Event, handle: PaletteHandle, state: &PaletteKeyState) -> bool {
 	let rename = presses(ev, RENAME);
+	let edit_start_folder = presses(ev, EDIT_START_FOLDER);
 	let close = presses(ev, CLOSE);
-	if !rename && !close {
+	if !rename && !edit_start_folder && !close {
 		return false;
 	}
 	let Some(list) = handle.list(doc) else {
@@ -2749,6 +2770,8 @@ fn row_key(doc: &mut Document, ev: &Event, handle: PaletteHandle, state: &Palett
 			crate::view::defer(doc, move |app| {
 				if rename {
 					rename_space(app, id, row);
+				} else if edit_start_folder {
+					edit_space_start_folder(app, id, row);
 				} else {
 					close_space(app, id);
 				}
@@ -2763,8 +2786,7 @@ fn row_key(doc: &mut Document, ev: &Event, handle: PaletteHandle, state: &Palett
 	}
 }
 
-/// Whether `ev` presses `spelled`, a chord as keybinds spell it ([`RENAME`],
-/// [`CLOSE`]).
+/// Whether `ev` presses `spelled`, a chord as keybinds spell it.
 fn presses(ev: &Event, spelled: &str) -> bool {
 	let chord: Shortcut = spelled.parse().expect("palette chords parse");
 	ev.key_press()

@@ -185,6 +185,7 @@ impl Daemon {
 			plugin: None,
 			limits,
 			reopens: None,
+			folder_of: None,
 		};
 		let identity = source.identity.clone();
 		let session_env = source.session_env.clone();

@@ -404,6 +404,18 @@ impl Settings {
 		start_folder_in(&self.start_folder, &crate::session::home_dir())
 	}
 
+	/// Resolve on the target host. An absent override uses the host's usual
+	/// start directory; an invalid override falls back to the user's home.
+	pub(crate) fn start_folder_for(
+		session: Option<&str>,
+		home: &Path,
+		default: impl FnOnce() -> PathBuf,
+	) -> PathBuf {
+		session
+			.filter(|path| !path.trim().is_empty())
+			.map_or_else(default, |path| start_folder_in(path, home))
+	}
+
 	/// The native prompt style new shells start with; `None` when
 	/// [`Settings::native_prompt`] is off.
 	pub fn prompt(&self) -> Option<PromptStyle> {

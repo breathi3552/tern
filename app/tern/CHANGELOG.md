@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Session start folder**: give a session its own folder to use instead of the computer’s Global start folder.
+
 ### Changed
 
 - Downloading a remote folder with many subfolders starts copying files sooner, especially on fast connections

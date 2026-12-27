@@ -381,8 +381,14 @@ fn a_pane_whose_restore_panics_is_skipped_and_the_others_restore() {
 fn a_session_whose_only_pane_fails_to_restore_keeps_a_fresh_tab() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let mut s = attached(dir.path());
+	let foreground = s.space;
+	s.set_session_start_folder(foreground, &dir.path().to_string_lossy());
 	let space = s.new_space(Some(String::from("solo")));
 	let only = s.focus_id().expect("its first tab has a pane");
+	let project = dir.path().join("project");
+	std::fs::create_dir(&project).expect("project");
+	s.set_session_start_folder(space, &project.to_string_lossy());
+	s.switch_space(foreground);
 	let saved = s.structure(LOCAL);
 
 	crate::unwind::trip("adopt", only);
@@ -392,7 +398,7 @@ fn a_session_whose_only_pane_fails_to_restore_keeps_a_fresh_tab() {
 	let tabs: Vec<&Tab> = s.tabs.iter().filter(|t| t.space == space).collect();
 	assert_eq!(tabs.len(), 1, "a fresh tab in place of the closed one");
 	assert!(!tabs[0].root.leaves().contains(&only));
-	assert!(s.pane(tabs[0].focus).is_some(), "its pane exists");
+	assert_eq!(s.pane(tabs[0].focus).expect("replacement pane").dir.path, project);
 	let published = s.structure(LOCAL);
 	for x in &published.spaces {
 		assert!(
@@ -932,6 +938,34 @@ fn session_locks_round_trip_and_older_sessions_read_unlocked() {
 	let old: SavedSpace =
 		serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
 	assert!(!old.locked);
+}
+
+#[test]
+fn a_restored_empty_session_starts_tabs_in_its_saved_folder() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	s.settings.new_tabs = crate::settings::TabDir::Home;
+	s.settings.close_empty_sessions = false;
+	let empty = s.space;
+	assert!(s.set_session_start_folder(empty, "~/project with spaces"));
+	s.close_tab(s.nav.active);
+	let json = serde_json::to_string(&s.structure(LOCAL)).expect("save the layout");
+
+	let home = tempfile::tempdir().expect("home on reopen");
+	let project = home.path().join("project with spaces");
+	std::fs::write(&project, b"not a directory").unwrap();
+	s.user_home = home.path().to_owned();
+	let saved = serde_json::from_str(&json).expect("read the layout");
+	s.adopt(LOCAL, saved, Adopt::Show(Show::Saved));
+	assert_eq!(s.space, empty);
+	assert!(s.tab().is_none());
+	// A regular file falls back to home without erasing the saved choice.
+	s.new_tab();
+	assert_eq!(s.focused().unwrap().dir.path, home.path());
+	std::fs::remove_file(&project).unwrap();
+	std::fs::create_dir(&project).unwrap();
+	s.new_tab();
+	assert_eq!(s.focused().unwrap().dir.path, project);
 }
 
 #[test]
@@ -1781,14 +1815,15 @@ fn a_window_that_showed_a_remote_session_gets_one_here_only_if_that_host_fails()
 	// stays here.
 	let remote = tagged(host, 1);
 	s.spaces.push(Space {
-		id:        remote,
-		name:      String::from("work"),
-		key:       String::new(),
-		locked:    false,
-		folded:    false,
-		note:      None,
-		park:      Park::default(),
-		protected: Vec::new(),
+		id:           remote,
+		name:         String::from("work"),
+		key:          String::new(),
+		start_folder: None,
+		locked:       false,
+		folded:       false,
+		note:         None,
+		park:         Park::default(),
+		protected:    Vec::new(),
 	});
 	s.switch_space(remote);
 	s.set_host_state(host, HostState::Connected);

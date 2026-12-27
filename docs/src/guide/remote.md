@@ -167,6 +167,12 @@ app; `tern remote pair` prints one in a terminal. See
 [Tern on iPhone, iPad and Android](../guides/mobile.md) for getting
 the app, pairing and adding hosts by address.
 
+To set a [session start folder](tabs-panes-sessions.md#session-start-folder)
+on a phone, tap **…** beside the session in the drawer, choose **Set session
+start folder…**, then type a path or pick a suggestion and tap **Done**.
+On a wide tablet, use the folder icon in **Switch session…** and press Return.
+Suggestions come from the remote computer.
+
 A paired computer reaches the phone while the app is closed: an agent that
 starts waiting for you sends a notification, and while agents work a Live
 Activity (iOS) or an ongoing notification (Android) shows what they do.

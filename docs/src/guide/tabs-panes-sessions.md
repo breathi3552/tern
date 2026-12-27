@@ -36,9 +36,14 @@ The Ghostty and kitty presets (Settings › Keyboard › Preset) bind them that
 way too.
 
 Settings › General › Tabs and splits sets what new tabs and splits start
-(a shell, an agent, or **Ask every time**) and whether new tabs start in the
-current directory or in your start folder. Splits always start in the
-directory of the block they split.
+(a shell, an agent, or **Ask every time**). **New tabs start in** lets you
+choose between **Current directory** and **Start folder**. Splits inherit
+the directory of the block they split when available.
+
+Whenever Tern uses **Start folder**, it looks for the [session's own
+folder](#session-start-folder) first, then the computer's **Global start
+folder**. Set the latter in the desktop app or leave it empty to use your
+home folder. An explicitly chosen directory always takes precedence.
 
 With **Ask every time**, a new tab or split opens a block chooser where the
 block will stand: the terminal, the agent, the browser, note, database,
@@ -142,6 +147,24 @@ switches to that session and focuses the pane.
 Settings › Sessions › This window › Clicking another session's tab sets
 whether clicking a tab of another session in the side tabs switches to it
 at once.
+
+### Session start folder
+
+Choose **Set session start folder…** from the command palette or a session
+heading's right-click menu. To edit another session without switching
+to it, select its row in **Switch session…** or the palette's **All** scope
+and press F3 or click the folder icon.
+
+Type a path or pick a suggestion. Press Enter to save or Esc to cancel.
+Clear the field to follow **Global start folder** again. For [phones and
+tablets](remote.md#phones-and-tablets), use the session menu or switcher.
+
+The session's computer resolves relative paths from your home folder.
+Enter `~` to use that folder even if the global default points elsewhere.
+If the path isn't a directory at launch, Tern warns you and uses your
+home folder without changing the saved path.
+
+Renaming or restarting a session keeps its folder. Existing tabs stay where they are.
 
 ## The session daemon
 

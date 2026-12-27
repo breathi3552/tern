@@ -497,6 +497,55 @@
 		}
 	}
 
+	.ph-session-folder-editing .ps-back {
+		min-width: 44px;
+
+		.ps-back-t {
+			display: none;
+		}
+	}
+
+	.ph-session-folder {
+		.ph-session-folder-field {
+			margin: 12px calc(var(--ps-card-in) + 16px) 0;
+
+			&::after {
+				content: '';
+				display: block;
+				height: 1px;
+				background: var(--l2);
+			}
+			&:focus-within::after {
+				background: var(--accent-ink);
+			}
+		}
+		.ph-session-folder-label {
+			color: var(--t2);
+			font: 500 var(--tp-meta)/18px var(--sans);
+		}
+		input {
+			display: block;
+			width: 100%;
+			min-height: 44px;
+			padding: 0;
+			border: 0;
+			border-radius: 0;
+			outline: none;
+			background: transparent;
+			color: var(--t1);
+			caret-color: var(--accent-ink);
+			font: 400 var(--tp-text)/var(--tp-text-lh) var(--sans);
+		}
+		.ph-session-folder-suggestion {
+			padding-block: 8px;
+
+			.ps-lbl {
+				white-space: normal;
+				overflow-wrap: anywhere;
+			}
+		}
+	}
+
 	/* ---------- the pane & tab sheet (phone_actions.rs) */
 	/* its sections stack 12px apart from the header down, the agent's groups
 	   (phone_agent.rs, an omp chat's) included when they lead or follow

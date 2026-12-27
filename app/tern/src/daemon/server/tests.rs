@@ -1450,39 +1450,202 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 		every: false,
 		native: false,
 	};
+	let parse = |json: &str| serde_json::from_str::<serde_json::Value>(json).unwrap();
+	let inspect_layout = |daemon: &mut Daemon, replies: &Frames| {
+		daemon.note(Note::Request(1, Request::Inspect { id: 1 }));
+		match heard(replies).as_slice() {
+			[Reply::Inspect { inspect, .. }] => inspect.layout.as_deref().map(parse),
+			other => panic!("no inspect reply: {other:?}"),
+		}
+	};
+	let dir = tempfile::tempdir().expect("state directory");
+	let socket = dir.path().join("daemon.sock");
+	let path = dir.path().join("daemon.state");
 	let (_wakeup, notes) = channel().expect("channel");
-	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let mut daemon = Daemon::new(&socket, Store::new(Some(path.clone())), notes);
 	let window = join(&mut daemon, 1);
 	daemon.note(Note::Request(1, hello("2", false)));
 	heard(&window);
-	// Every block closed, the sessions its user kept (Close empty sessions
-	// off, or locked) stay until closed.
+	let legacy = r#"{"panes":[],"spaces":[{"id":2,"name":"ledger"}]}"#;
+	// Multiple sessions, a lock, or a Start folder override can each keep
+	// a numbered window after its last block closes.
 	let several = r#"{"panes":[],"spaces":[{"id":1,"name":"main"},{"id":2,"name":"ledger"}]}"#;
-	daemon.note(Note::Request(1, Request::Layout(several.to_owned())));
-	assert_eq!(daemon.windows.layouts.get("2").map(String::as_str), Some(several));
 	let locked = r#"{"panes":[],"spaces":[{"id":2,"name":"ledger","locked":true}]}"#;
-	daemon.note(Note::Request(1, Request::Layout(locked.to_owned())));
-	assert_eq!(daemon.windows.layouts.get("2").map(String::as_str), Some(locked));
+	let configured = r#"{"panes":[],"spaces":[
+		{"id":2,"name":"ledger","start_folder":"~/work projects/ledger"}
+	]}"#;
+	for layout in [several, locked, configured] {
+		daemon.note(Note::Request(1, Request::Layout(layout.to_owned())));
+		assert_eq!(inspect_layout(&mut daemon, &window), Some(parse(layout)));
+	}
 	// Its window quits; the daemon idles out saving what it keeps, and the
 	// next one gives it to the next launch.
 	daemon.note(Note::Gone(1));
 	let saved = daemon.state().expect("a structure to save");
+	let update = StateUpdate::full(saved, Vec::new());
+	daemon.saves.store.save(update);
+	daemon.saves.store.close();
+	drop(daemon);
 	let (_wakeup, notes) = channel().expect("channel");
-	let mut next = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let mut next = Daemon::new(&socket, Store::new(Some(path)), notes);
+	let saved = next.saves.store.load().unwrap().expect("saved state");
 	next.restore(saved);
 	let launch = join(&mut next, 1);
 	next.note(Note::Request(1, hello("", true)));
-	match &heard(&launch)[..] {
-		[Reply::Welcome { layout, .. }, ..] => assert_eq!(layout.as_deref(), Some(locked)),
-		other => panic!("no welcome: {other:?}"),
+	let replies = heard(&launch);
+	let [Reply::Welcome { layout: Some(layout), .. }, ..] = replies.as_slice() else {
+		panic!("no saved layout in welcome: {replies:?}");
+	};
+	assert_eq!(parse(layout)["spaces"], parse(configured)["spaces"]);
+	// Clearing the override omits the field, like an old layout.
+	next.note(Note::Request(1, Request::Layout(legacy.to_owned())));
+	assert_eq!(inspect_layout(&mut next, &launch), None);
+}
+
+fn folder_window(daemon: &mut Daemon, id: u64, version: u32, window: &str, every: bool) -> Frames {
+	let inbox = join(daemon, id);
+	daemon.note(Note::Request(id, Request::Hello {
+		version,
+		identity: None,
+		kind: ClientKind::Window,
+		window: window.into(),
+		fresh: false,
+		every,
+		native: false,
+	}));
+	inbox
+}
+
+#[test]
+fn start_folder_spawn_uses_the_target_session_in_visible_windows_only() {
+	let run = tempfile::tempdir().unwrap();
+	let project = run.path().join("project files");
+	let edited = run.path().join("new project");
+	let (_wakeup, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+	let first = folder_window(&mut daemon, 1, wire::VERSION, "", false);
+	let second = folder_window(&mut daemon, 2, wire::VERSION, "2", false);
+	let phone = folder_window(&mut daemon, 3, wire::VERSION, "", true);
+	let layout = serde_json::json!({"space": 8, "spaces": [
+		{"id": 8, "name": "Active", "start_folder": "~"},
+		{"id": 9, "name": "Target", "start_folder": project},
+	]});
+	daemon.note(Note::Request(2, Request::Layout(layout.to_string())));
+	let launch = |daemon: &mut Daemon, from, inbox: &Frames, pane, session, restart| {
+		let spawn = Spawn {
+			pane,
+			cwd: "~".into(),
+			folder_of: Some(session),
+			program: if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into(),
+			args: Vec::new(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+			reopens: None,
+		};
+		let request = if restart {
+			Request::RestartPane { id: 7, spawn }
+		} else {
+			Request::Spawn(spawn)
+		};
+		daemon.note(Note::Request(from, request));
+		daemon.note(Note::Request(from, Request::Inspect { id: 1 }));
+		received(inbox)
+			.find_map(|reply| match reply {
+				Reply::Inspect { inspect, .. } => inspect.panes.into_iter().find(|p| p.pane == pane),
+				_ => None,
+			})
+			.map(|p| PathBuf::from(p.cwd))
+			.expect("started pane")
+	};
+	assert_eq!(launch(&mut daemon, 3, &phone, 10, 9, false), crate::session::home_dir());
+	std::fs::create_dir(&project).unwrap();
+	assert_eq!(launch(&mut daemon, 2, &second, 11, 9, false), project);
+	assert_eq!(launch(&mut daemon, 3, &phone, 12, 9, false), project);
+	assert_eq!(launch(&mut daemon, 1, &first, 13, 9, false), Settings::load().start_folder_dir());
+	assert_eq!(launch(&mut daemon, 2, &second, 14, 8, false), crate::session::home_dir());
+
+	std::fs::create_dir(&edited).unwrap();
+	let mut layout = layout;
+	layout["spaces"][1]["start_folder"] = serde_json::json!(edited);
+	daemon.note(Note::Request(2, Request::Layout(layout.to_string())));
+	assert_eq!(launch(&mut daemon, 3, &phone, 12, 9, true), edited);
+	layout["spaces"][1]
+		.as_object_mut()
+		.unwrap()
+		.remove("start_folder");
+	daemon.note(Note::Request(2, Request::Layout(layout.to_string())));
+	assert_eq!(launch(&mut daemon, 3, &phone, 12, 9, true), Settings::load().start_folder_dir());
+}
+
+#[test]
+fn legacy_layout_writes_keep_only_the_folders_of_matching_sessions() {
+	use serde_json::json;
+
+	for every in [false, true] {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let _first = folder_window(&mut daemon, 1, wire::VERSION, "", false);
+		let initial = json!({"space": 1, "spaces": [
+			{"id": 1, "key": "api", "name": "API", "start_folder": "~/API files"},
+			{"id": 3, "key": "old-docs", "name": "Docs", "start_folder": "~/old docs"},
+			{"id": 4, "key": "notes", "name": "Notes", "start_folder": "~/old notes"},
+		]});
+		daemon.note(Note::Request(1, Request::Layout(initial.to_string())));
+
+		let mut legacy = json!({
+			"space": 1,
+			"spaces": [
+				{"id": 3, "key": "new-docs", "name": "Docs"},
+				{"id": 5, "key": "notes", "name": "Notes"},
+				{"id": 1, "key": "api", "name": "API renamed"},
+			],
+			"tabs": [{"id": 12, "space": 1, "name": "New tab", "root": {"Leaf": 7}, "focus": 7, "zoomed": false}],
+			"panes": [{"id": 7, "cwd": "/original", "command": null}],
+		});
+		if every {
+			let _second = folder_window(&mut daemon, 2, wire::VERSION, "2", false);
+			// Keep the empty window even when its folder is cleared.
+			let web = json!({"id": 2, "key": "web", "name": "Web", "locked": true});
+			legacy["spaces"].as_array_mut().unwrap().push(web.clone());
+			let mut other = json!({"space": 2, "spaces": [web]});
+			other["spaces"][0]["start_folder"] = json!("/srv/web");
+			daemon.note(Note::Request(2, Request::Layout(other.to_string())));
+		}
+		// The same missing field means "unknown" from an old client and
+		// "clear" from a current one. Reconnect after each write.
+		let old = wire::SESSION_START_FOLDER_LEVEL - 1;
+		for (from, version) in [(3, old), (5, wire::VERSION)] {
+			let _writer = folder_window(&mut daemon, from, version, "", every);
+			let json = legacy.to_string();
+			let update = if every || version != old {
+				Request::SwapLayout { id: 1, base: 0, json }
+			} else {
+				Request::Layout(json)
+			};
+			daemon.note(Note::Request(from, update));
+			let reader = folder_window(&mut daemon, from + 1, wire::VERSION, "", every);
+			let replies = heard(&reader);
+			let [Reply::Welcome { layout: Some(json), .. }, ..] = replies.as_slice() else {
+				panic!("no saved layout: {replies:?}");
+			};
+			let layout: serde_json::Value = serde_json::from_str(json).unwrap();
+			assert_eq!(layout["tabs"][0]["name"], "New tab");
+			let spaces = layout["spaces"].as_array().unwrap();
+			let space = |id: u64| spaces.iter().find(|s| s["id"] == id).unwrap();
+			assert_eq!(space(1)["name"], "API renamed");
+			assert_eq!(space(1)["start_folder"].as_str(), (version == old).then_some("~/API files"));
+			assert_eq!(space(3).get("start_folder"), None, "same ID but a different key");
+			assert_eq!(space(5).get("start_folder"), None, "same key but a different ID");
+			if every {
+				assert_eq!(space(2)["start_folder"].as_str(), (version == old).then_some("/srv/web"));
+			}
+		}
 	}
-	// One empty session nobody locked is a window whose blocks are all
-	// closed: it goes.
-	next.note(Note::Request(
-		1,
-		Request::Layout(String::from(r#"{"panes":[],"spaces":[{"id":2,"name":"ledger"}]}"#)),
-	));
-	assert!(!next.windows.layouts.contains_key("2"));
 }
 
 #[cfg(unix)]
@@ -3445,6 +3608,7 @@ fn a_load_session_measures_the_panes_programs_alone() {
 			plugin: None,
 			limits: None,
 			reopens: None,
+			folder_of: None,
 		}),
 	));
 	let send = |daemon: &mut Daemon, request: &ProcsRequest| {
@@ -3878,6 +4042,7 @@ fn the_socket_is_private_and_requests_wait_for_the_hello() {
 		plugin:    None,
 		limits:    None,
 		reopens:   None,
+		folder_of: None,
 	};
 	wire::write_frame(&mut early, &Request::Spawn(spawn).frame().expect("frame")).expect("write");
 	assert!(wire::read_frame(&mut early).is_err(), "dropped without an answer");
@@ -3964,6 +4129,7 @@ fn a_spawn_never_replaces_a_running_pane() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	let pid = |daemon: &Daemon| daemon.panes.get(&pane).and_then(|p| p.term.child_pid());
 	daemon.note(Note::Request(1, Request::Spawn(spawn.clone())));
@@ -4031,6 +4197,7 @@ fn a_reopened_agent_block_resumes_its_chat_and_else_starts_afresh() {
 		plugin: None,
 		limits: None,
 		reopens,
+		folder_of: None,
 	};
 	let args = |daemon: &Daemon, pane: u64| daemon.panes[&pane].args.clone();
 
@@ -4141,6 +4308,7 @@ fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	let has = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
@@ -4276,6 +4444,7 @@ fn a_password_prompt_at_the_end_of_a_long_burst_reaches_the_windows() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	// `run_until` skips the loop's periodic poll: only the batch that
@@ -4342,6 +4511,7 @@ fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	run_until(&mut daemon, &wakeup, &[&first], |_, seen| {
@@ -4436,6 +4606,7 @@ fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -4562,6 +4733,7 @@ fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	assert!(daemon.prompts.tracks(pane), "a preset's pane is computed");
@@ -4747,6 +4919,7 @@ fn terminal_color_replies_follow_the_active_viewer_and_survive_its_departure() {
 			plugin: None,
 			limits: None,
 			reopens: None,
+			folder_of: None,
 		}),
 	);
 	run_until(&mut daemon, &wakeup, &[], |_, _| heard_at.exists());
@@ -4853,6 +5026,7 @@ fn a_pane_two_windows_show_takes_one_windows_size_and_its_surface_hears_only_tha
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
 	run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -6296,6 +6470,7 @@ fn a_pane_a_pulling_window_starts_is_in_sync_there_and_reaches_the_others_blank(
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	};
 	let (window, _) = crate::daemon::client::recording(wire::VERSION, None);
 	let mirror = window.spawn(spawn.clone(), stencil_term::Config::default());
@@ -6997,6 +7172,7 @@ fn sleepy_daemon(dir: &Path, command: &str) -> (Wakeup, Daemon, Frames, PathBuf)
 			plugin:    None,
 			limits:    None,
 			reopens:   None,
+			folder_of: None,
 		}),
 	);
 	run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -7406,6 +7582,7 @@ mod hibernation {
 			plugin:    None,
 			limits:    None,
 			reopens:   None,
+			folder_of: None,
 		}
 	}
 
@@ -9043,6 +9220,7 @@ fn local_pane_gets_clients_session_env_without_mutating_daemon_or_leaking_to_rem
 	let spawn = |pane, script: String| Spawn {
 		pane,
 		cwd: dir.path().to_string_lossy().into_owned(),
+		folder_of: None,
 		program: String::from("/bin/sh"),
 		args: vec![String::from("-c"), script],
 		cols: 80,

@@ -272,7 +272,25 @@ fn panes_with_nothing_to_inherit_start_in_the_start_folder() {
 	// New tabs set to the start folder go there whatever is focused.
 	s.settings.new_tabs = TabDir::Home;
 	s.new_tab();
+	assert_eq!(cwd(&s), Some(code.clone()));
+	// Only a default launch uses the override, never an explicit or inherited
+	// folder.
+	s.set_session_start_folder(s.space, &tmp.path().to_string_lossy());
+	s.new_tab();
+	assert_eq!(cwd(&s).as_deref(), Some(tmp.path()));
+	s.new_tab_in(code.clone());
+	assert_eq!(cwd(&s), Some(code.clone()));
+	s.settings.new_tabs = TabDir::Focused;
+	s.new_tab();
 	assert_eq!(cwd(&s), Some(code));
+	s.pane_mut(s.focus_id().unwrap()).unwrap().dir.host = Some("nested.ssh".into());
+	s.new_tab();
+	assert_eq!(cwd(&s).as_deref(), Some(tmp.path()));
+	s.settings.new_tabs = TabDir::Home;
+	s.set_session_start_folder(s.space, " \t ");
+	s.settings.start_folder = tmp.path().join("project").to_string_lossy().into_owned();
+	s.new_tab();
+	assert_eq!(cwd(&s), Some(tmp.path().join("project")));
 	// A start folder that is gone starts at home.
 	s.settings.start_folder = tmp.path().join("gone").to_string_lossy().into_owned();
 	s.new_space(None);
@@ -284,12 +302,183 @@ fn panes_with_nothing_to_inherit_start_in_the_start_folder() {
 }
 
 #[test]
+fn background_plugin_uses_the_focus_before_the_target_sessions_default() {
+	use file::Where;
+	use tern_plugins::catalog::CANVAS;
+
+	let project = tempfile::tempdir().unwrap();
+	let current = tempfile::tempdir().unwrap();
+	let explicit = tempfile::tempdir().unwrap();
+	for (override_set, nested, cwd, expected) in [
+		(false, false, None, current.path()),
+		(true, false, None, current.path()),
+		(true, true, None, project.path()),
+		(true, true, Some(explicit.path()), explicit.path()),
+	] {
+		for over in [false, true] {
+			let mut s = session();
+			let target = s.focus_id().unwrap();
+			if override_set {
+				s.set_session_start_folder(s.space, &project.path().to_string_lossy());
+			}
+			s.new_space(None);
+			s.new_tab_in(current.path().to_owned());
+			if nested {
+				s.pane_mut(s.focus_id().unwrap()).unwrap().dir.host = Some("ssh".into());
+			}
+			let how = if over {
+				Where::Over(target)
+			} else {
+				Where::Split(target, Dir::Right)
+			};
+			let id = s
+				.new_plugin_block(hosts::LOCAL, CANVAS, vec![], cwd.map(Path::to_owned), how)
+				.unwrap();
+			assert_eq!(s.pane(id).unwrap().dir.path, expected, "over={over}, nested={nested}");
+		}
+	}
+}
+
+#[cfg(desktop)]
+#[test]
+fn remote_session_start_folders_use_host_session_ids_and_require_peer_support() {
+	use crate::daemon::{
+		client::{self, Welcome},
+		identity::Identity,
+		wire::{Request, SESSION_START_FOLDER_LEVEL},
+	};
+
+	let (client, sent) = client::recording(SESSION_START_FOLDER_LEVEL, None);
+	let mut s = session();
+	s.settings.new_tabs = TabDir::Home;
+	s.settings.new_blocks = crate::settings::NewBlocks::Shell;
+	let host = s
+		.attach_client("test@folder.invalid", client.clone(), Welcome {
+			ids:      1 << 20,
+			layout:   None,
+			identity: Identity::local(),
+			conn:     1,
+			build:    None,
+			version:  SESSION_START_FOLDER_LEVEL,
+			plugins:  None,
+			window:   Some(String::new()),
+		})
+		.expect("a remote host");
+	s.set_wake(Wake::Noop);
+	let space = s.space;
+	let spawned_dir = || {
+		sent.lock().drain(..).find_map(|request| match request {
+			Request::Spawn(spawn) | Request::RestartPane { spawn, .. } => {
+				Some((spawn.cwd, spawn.folder_of))
+			},
+			_ => None,
+		})
+	};
+
+	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
+	sent.lock().clear();
+	// Bare ~ is the daemon's configured default, not the user's home.
+	s.new_tab();
+	assert_eq!(spawned_dir(), Some(("~".into(), None)));
+	assert!(!s.set_session_start_folder(space, "~"));
+
+	client.pretend_level(SESSION_START_FOLDER_LEVEL);
+	// The same text is raw in a saved layout, but an explicit launch path
+	// still follows the client's normal platform conversion.
+	let raw = r"/srv/one\two";
+	s.set_session_start_folder(space, raw);
+	assert!(sent.lock().iter().any(|r| match r {
+		Request::SwapLayout { json, .. } => {
+			let layout: serde_json::Value = serde_json::from_str(json).unwrap();
+			layout["spaces"][0]["start_folder"] == raw
+		},
+		_ => false,
+	}));
+	s.settings.new_blocks = NewBlocks::Ask;
+	s.new_tab_terminal();
+	assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(space)))));
+	s.new_tab_with(Launch { cwd: Some(PathBuf::from(raw)), ..Launch::default() });
+	let expected = if cfg!(windows) { "/srv/one/two" } else { raw };
+	assert_eq!(spawned_dir(), Some((expected.into(), None)));
+
+	s.new_tab();
+	let chooser = s.focus_id().unwrap();
+	let saved = attach::SavedPane::of(s.pane(chooser).unwrap(), hosts::native(chooser));
+	let saved: attach::SavedPane =
+		serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+	*s.pane_mut(chooser).unwrap() = saved.pane(host, chooser);
+	s.await_choice(chooser);
+	s.new_block(BlockKind::Shell);
+	assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(space)))));
+	s.settings.new_blocks = crate::settings::NewBlocks::Shell;
+
+	let fallback = || Some(("~".into(), Some(hosts::native(space))));
+	let agent = s
+		.new_tab_with(Launch { command: Some("echo agent".into()), ..Launch::default() })
+		.unwrap();
+	assert_eq!(spawned_dir(), fallback());
+	let other = s.new_space_on(host, Some("Other".into()));
+	sent.lock().clear();
+	s.split_at(agent, Dir::Right, Launch::default()).unwrap();
+	assert_eq!(spawned_dir(), fallback(), "split uses the target, not the active Session");
+	s.restart(agent);
+	assert_eq!(spawned_dir(), fallback(), "restart uses the target's Session");
+	s.new_tab();
+	assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(other)))));
+
+	s.switch_space(space);
+	s.focus(agent);
+	s.settings.new_tabs = TabDir::Focused;
+	s.new_tab();
+	assert_eq!(spawned_dir(), fallback(), "Current directory falls back for an agent");
+	let workplane = s.new_workplane();
+	s.split_at(workplane, Dir::Right, Launch::default())
+		.unwrap();
+	assert_eq!(spawned_dir(), fallback(), "non-program blocks also carry unresolved cwd");
+	for (cwd, expected) in [("~", fallback()), ("~/project", Some(("~/project".into(), None)))] {
+		s.new_tab_in(PathBuf::from(cwd));
+		assert_eq!(spawned_dir(), expected, "explicit cwd {cwd}");
+	}
+	let dir = &mut s.pane_mut(agent).unwrap().dir;
+	dir.path = PathBuf::from("/srv/reported");
+	dir.reported = true;
+	s.restart(agent);
+	assert_eq!(spawned_dir(), Some(("/srv/reported".into(), None)));
+	s.split_at(agent, Dir::Right, Launch::default()).unwrap();
+	assert_eq!(spawned_dir(), Some(("/srv/reported".into(), None)));
+	s.settings.new_tabs = TabDir::Home;
+
+	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
+	s.out.toasts.clear();
+	s.new_tab();
+	assert_eq!(spawned_dir(), None);
+	assert!(
+		s.out
+			.toasts
+			.iter()
+			.any(|notice| notice.level == ToastLevel::Error)
+	);
+	s.new_tab_with(Launch { command: Some("echo blocked".into()), ..Launch::default() });
+	assert_eq!(spawned_dir(), None, "an implicit command directory must not bypass the override");
+	let blocked = s.focus_id().unwrap();
+	client.pretend_level(SESSION_START_FOLDER_LEVEL);
+	s.retry(blocked);
+	assert_eq!(spawned_dir(), fallback(), "retry after a host upgrade");
+	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
+
+	s.new_tab_in(PathBuf::from("an explicitly requested folder"));
+	assert_eq!(spawned_dir(), Some(("an explicitly requested folder".into(), None)));
+}
+
+#[test]
 fn empty_sessions_reopen_in_their_own_last_folder() {
 	let mut s = session();
 	s.settings.close_empty_sessions = false;
 	let first = s.space;
 	let a = tempfile::tempdir().expect("first folder");
 	let b = tempfile::tempdir().expect("second folder");
+	let project = tempfile::tempdir().expect("session start folder");
+	assert!(s.set_session_start_folder(first, &project.path().to_string_lossy()));
 	let pane = s.focus_id().expect("first pane");
 	s.pane_mut(pane).expect("pane").dir.path = a.path().to_owned();
 	s.close_pane(pane);
@@ -327,12 +516,14 @@ fn closing_a_background_terminal_does_not_change_the_sessions_last_folder() {
 fn home_overrides_an_empty_sessions_last_folder() {
 	let mut s = session();
 	let project = tempfile::tempdir().expect("project");
+	let start = tempfile::tempdir().expect("session start folder");
+	assert!(s.set_session_start_folder(s.space, &start.path().to_string_lossy()));
 	let pane = s.focus_id().expect("a pane");
 	s.pane_mut(pane).expect("pane").dir.path = project.path().to_owned();
 	s.close_tab(s.nav.active);
 	s.settings.new_tabs = TabDir::Home;
 	s.new_tab();
-	assert_eq!(s.focused().expect("new pane").dir.path, PathBuf::from("/tmp"));
+	assert_eq!(s.focused().expect("new pane").dir.path, start.path());
 }
 
 #[test]
@@ -919,14 +1110,15 @@ fn panes_move_into_other_sessions_on_their_host_only() {
 	// Another host's session and tabs refuse it, with a toast.
 	let remote = hosts::tagged(1, 50);
 	s.spaces.push(Space {
-		id:        remote,
-		name:      String::from("far"),
-		key:       webdata::space_key(),
-		locked:    false,
-		protected: Vec::new(),
-		folded:    false,
-		note:      None,
-		park:      Park::default(),
+		id:           remote,
+		name:         String::from("far"),
+		key:          webdata::space_key(),
+		start_folder: None,
+		locked:       false,
+		protected:    Vec::new(),
+		folded:       false,
+		note:         None,
+		park:         Park::default(),
 	});
 	s.tabs
 		.push(Tab::alone(hosts::tagged(1, 51), remote, hosts::tagged(1, 52)));
@@ -1102,14 +1294,15 @@ fn moving_a_tab_rejects_missing_same_and_cross_host_destinations() {
 	let id = s.tab().unwrap().id;
 	let remote = hosts::tagged(1, 50);
 	s.spaces.push(Space {
-		id:        remote,
-		name:      String::from("remote"),
-		key:       webdata::space_key(),
-		locked:    false,
-		protected: Vec::new(),
-		folded:    false,
-		note:      None,
-		park:      Park::default(),
+		id:           remote,
+		name:         String::from("remote"),
+		key:          webdata::space_key(),
+		start_folder: None,
+		locked:       false,
+		protected:    Vec::new(),
+		folded:       false,
+		note:         None,
+		park:         Park::default(),
 	});
 	let before = s.tabs.clone();
 	assert!(!s.move_tab_to_space(id, s.space));

@@ -2584,11 +2584,11 @@ impl Daemon {
 			},
 			Request::Spawn(spawn) => {
 				self.spend(from);
-				self.spawn(from, &spawn, false, 0);
+				self.spawn(from, spawn, false, 0);
 			},
 			Request::RestartPane { id, spawn } => {
 				self.spend(from);
-				self.spawn(from, &spawn, true, id);
+				self.spawn(from, spawn, true, id);
 			},
 			Request::Input { pane, .. }
 			| Request::Key { pane, .. }
@@ -3656,7 +3656,7 @@ impl Daemon {
 	/// under its id, as does one [`Request::Kill`] removed.
 	/// Only an explicit restart can replace a running or sleeping pane,
 	/// regardless of whether a concurrent wake has already committed.
-	fn spawn(&mut self, from: u64, spawn: &Spawn, restart: bool, restart_id: u64) {
+	fn spawn(&mut self, from: u64, mut spawn: Spawn, restart: bool, restart_id: u64) {
 		let current = self.panes.get(&spawn.pane);
 		if current.is_some_and(|p| p.shadow.is_some() || !self.sees(from, &p.window)) {
 			self.send(from, &Reply::Failed {
@@ -3689,7 +3689,15 @@ impl Daemon {
 		let window = current.map_or_else(|| self.window_of(from), |p| p.window.clone());
 		let replacing_block =
 			(restart && current.is_some() && spawn.plugin.is_some()).then(|| window.clone());
-		match self.start_reopened(spawn, identity, window, session_env.as_deref()) {
+		if let Some(session) = spawn.folder_of {
+			let cwd = Settings::start_folder_for(
+				self.session_start_folder(from, session).as_deref(),
+				&crate::session::home_dir(),
+				|| Settings::load().start_folder_dir(),
+			);
+			spawn.cwd = cwd.to_string_lossy().into_owned();
+		}
+		match self.start_reopened(&spawn, identity, window, session_env.as_deref()) {
 			Ok(()) => {
 				// A window takes a pane it starts for its id's first program;
 				// only the screen tells one that knows of instances otherwise.
@@ -4321,18 +4329,11 @@ impl Daemon {
 			(spawn.program.clone(), spawn.args.clone())
 		};
 		let sandbox = crate::limits::confine(spawn.limits.as_ref(), &self.socket.to_string_lossy())?;
-		// A window cannot know a remote home: a bare `~` (a window's
-		// "nothing to inherit" on another machine) is this machine's start
-		// folder, `~/…` expands here, and a directory that is gone starts
-		// the program at home.
-		let asked = if spawn.cwd == "~" {
+		let mut cwd = spawn_cwd(if spawn.cwd == "~" {
 			settings.start_folder_dir()
 		} else {
 			expand_home(&spawn.cwd)
-		};
-		let mut cwd = Some(asked)
-			.filter(|dir| dir.is_dir())
-			.unwrap_or_else(crate::session::home_dir);
+		});
 		let mut env = vec![
 			(String::from(IDENTITY_ENV), identity.to_env()),
 			(String::from(PANE_ENV), spawn.pane.to_string()),
@@ -4441,6 +4442,15 @@ impl Daemon {
 		self.dress(term.screen_mut());
 		term.screen_mut().set_tmux_control(true);
 		Ok(Spawned { term, program, args, cwd })
+	}
+}
+
+/// Falls back to the current user's home if the launch directory is gone.
+fn spawn_cwd(dir: PathBuf) -> PathBuf {
+	if dir.is_dir() {
+		dir
+	} else {
+		crate::session::home_dir()
 	}
 }
 

@@ -1122,6 +1122,7 @@ impl Script {
 			plugin: None,
 			limits,
 			reopens: None,
+			folder_of: None,
 		});
 		SavedPane {
 			id,
@@ -1147,6 +1148,7 @@ impl Script {
 			github: None,
 			carly: false,
 			chooser: false,
+			folder_of: None,
 			workplane: None,
 			restored: false,
 			note: None,
@@ -1325,14 +1327,15 @@ impl Script {
 				return Err(invalid(format!("a session is already called `{name}`")));
 			}
 			s.structure.spaces.push(SavedSpace {
-				id:        session,
-				name:      name.to_owned(),
-				key:       key.clone(),
-				locked:    false,
-				protected: None,
-				folded:    false,
-				note:      None,
-				park:      Park::default(),
+				id:           session,
+				name:         name.to_owned(),
+				key:          key.clone(),
+				start_folder: None,
+				locked:       false,
+				protected:    None,
+				folded:       false,
+				note:         None,
+				park:         Park::default(),
 			});
 			s.structure.open_tab(session, tab, pane.clone());
 			Ok(())
@@ -1968,6 +1971,7 @@ impl Script {
 				profiler: None,
 				carly: false,
 				chooser: false,
+				folder_of: None,
 				workplane: None,
 				restored: false,
 				note: None,
@@ -2076,6 +2080,7 @@ impl Script {
 			github: None,
 			carly: false,
 			chooser: false,
+			folder_of: None,
 			workplane: None,
 			restored: false,
 			note: None,
@@ -2138,6 +2143,7 @@ impl Script {
 			github: None,
 			carly: false,
 			chooser: false,
+			folder_of: None,
 			workplane: None,
 			restored: false,
 			note: None,
@@ -2200,6 +2206,7 @@ impl Script {
 			github: None,
 			carly: false,
 			chooser: false,
+			folder_of: None,
 			workplane: None,
 			restored: false,
 			note: None,
@@ -2264,6 +2271,7 @@ impl Script {
 			id,
 			name: String::from(DEFAULT_SPACE),
 			key: crate::session::webdata::space_key(),
+			start_folder: None,
 			locked: false,
 			protected: None,
 			folded: false,
@@ -3020,14 +3028,15 @@ impl Structure {
 			.map(|s| s.id);
 		let space = space.unwrap_or_else(|| {
 			self.spaces.push(SavedSpace {
-				id:        new_space,
-				name:      String::from(DEFAULT_SPACE),
-				key:       crate::session::webdata::space_key(),
-				locked:    false,
-				protected: None,
-				folded:    false,
-				note:      None,
-				park:      Park::default(),
+				id:           new_space,
+				name:         String::from(DEFAULT_SPACE),
+				key:          crate::session::webdata::space_key(),
+				start_folder: None,
+				locked:       false,
+				protected:    None,
+				folded:       false,
+				note:         None,
+				park:         Park::default(),
 			});
 			new_space
 		});
@@ -3486,6 +3495,7 @@ mod tests {
 			github: None,
 			carly: false,
 			chooser: false,
+			folder_of: None,
 			workplane: None,
 			restored: false,
 			note: None,
@@ -3500,24 +3510,26 @@ mod tests {
 		let mut s = Structure::default();
 		s.spaces = vec![
 			SavedSpace {
-				id:        1,
-				name:      String::from("work"),
-				key:       String::new(),
-				locked:    false,
-				protected: None,
-				folded:    false,
-				note:      None,
-				park:      Park::default(),
+				id:           1,
+				name:         String::from("work"),
+				key:          String::new(),
+				start_folder: None,
+				locked:       false,
+				protected:    None,
+				folded:       false,
+				note:         None,
+				park:         Park::default(),
 			},
 			SavedSpace {
-				id:        5,
-				name:      String::from("play"),
-				key:       String::new(),
-				locked:    false,
-				protected: None,
-				folded:    false,
-				note:      None,
-				park:      Park::default(),
+				id:           5,
+				name:         String::from("play"),
+				key:          String::new(),
+				start_folder: None,
+				locked:       false,
+				protected:    None,
+				folded:       false,
+				note:         None,
+				park:         Park::default(),
 			},
 		];
 		s.open_tab(1, 10, pane(2));
@@ -3924,14 +3936,15 @@ mod tests {
 
 		let mut to = Structure::default();
 		to.spaces.push(SavedSpace {
-			id:        60,
-			name:      String::from("other"),
-			key:       String::new(),
-			locked:    false,
-			protected: None,
-			folded:    false,
-			note:      None,
-			park:      Park::default(),
+			id:           60,
+			name:         String::from("other"),
+			key:          String::new(),
+			start_folder: None,
+			locked:       false,
+			protected:    None,
+			folded:       false,
+			note:         None,
+			park:         Park::default(),
 		});
 		to.open_tab(60, 61, pane(62));
 		to.land_tab(tab, panes, 70);
