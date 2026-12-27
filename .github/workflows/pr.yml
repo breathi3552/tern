@@ -7,7 +7,7 @@ run-name: "PR 1353 · 8d7cda05"
 # contributors: a PR can propose a different workflow, too.
 on:
    push:
-      branches: [ci/session-folder-8d7cda05]
+      branches: [ci/pr1-8d7cda05]
 
 permissions:
    contents: read
