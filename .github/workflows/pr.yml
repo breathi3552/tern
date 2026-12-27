@@ -1,4 +1,5 @@
 name: Pull request
+run-name: "PR 1353 · 8d7cda05"
 
 # PR code (including build scripts and the justfile) runs only on fresh
 # GitHub-hosted machines. No Namespace runners, shared build caches or outputs
