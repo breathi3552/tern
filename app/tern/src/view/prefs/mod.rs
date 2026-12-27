@@ -1337,7 +1337,6 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 		exit_label: exit.clone(),
 		stacked,
 		wide,
-		suggest: None,
 		host_syncs_query: true,
 	});
 	if stacked {
@@ -1513,7 +1512,6 @@ pub fn mount(app: &mut Tern) {
 		exit_label:       String::new(),
 		stacked:          false,
 		wide:             false,
-		suggest:          None,
 		host_syncs_query: true,
 	});
 	app.ui
@@ -1647,7 +1645,6 @@ pub fn stage_resized(app: &mut Tern) {
 			exit_label,
 			stacked: false,
 			wide,
-			suggest: None,
 			host_syncs_query: true,
 		});
 		app.render();
@@ -1754,7 +1751,6 @@ fn present(app: &mut Tern) {
 		exit_label,
 		stacked,
 		wide,
-		suggest: None,
 		host_syncs_query: true,
 	});
 	sync_look(&mut app.ui, kit);

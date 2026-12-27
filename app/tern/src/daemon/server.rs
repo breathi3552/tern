@@ -2558,21 +2558,13 @@ impl Daemon {
 					self.tell_viewers();
 				}
 			},
-			Request::Spawn(mut spawn) => {
+			Request::Spawn(spawn) => {
 				self.spend(from);
-				if let Some(session) = spawn.folder_of {
-					let cwd = Settings::start_folder_for(
-						self.session_start_folder(from, session).as_deref(),
-						&crate::session::home_dir(),
-						|| Settings::load().start_folder_dir(),
-					);
-					spawn.cwd = cwd.to_string_lossy().into_owned();
-				}
-				self.spawn(from, &spawn, false, 0);
+				self.spawn(from, spawn, false, 0);
 			},
 			Request::RestartPane { id, spawn } => {
 				self.spend(from);
-				self.spawn(from, &spawn, true, id);
+				self.spawn(from, spawn, true, id);
 			},
 			Request::Input { pane, .. }
 			| Request::Key { pane, .. }
@@ -3612,7 +3604,7 @@ impl Daemon {
 	/// under its id, as does one [`Request::Kill`] removed.
 	/// Only an explicit restart can replace a running or sleeping pane,
 	/// regardless of whether a concurrent wake has already committed.
-	fn spawn(&mut self, from: u64, spawn: &Spawn, restart: bool, restart_id: u64) {
+	fn spawn(&mut self, from: u64, mut spawn: Spawn, restart: bool, restart_id: u64) {
 		let current = self.panes.get(&spawn.pane);
 		if current.is_some_and(|p| p.shadow.is_some() || !self.sees(from, &p.window)) {
 			self.send(from, &Reply::Failed {
@@ -3644,7 +3636,15 @@ impl Daemon {
 		let window = current.map_or_else(|| self.window_of(from), |p| p.window.clone());
 		let replacing_block =
 			(restart && current.is_some() && spawn.plugin.is_some()).then(|| window.clone());
-		match self.start_reopened(spawn, identity, window) {
+		if let Some(session) = spawn.folder_of {
+			let cwd = Settings::start_folder_for(
+				self.session_start_folder(from, session).as_deref(),
+				&crate::session::home_dir(),
+				|| Settings::load().start_folder_dir(),
+			);
+			spawn.cwd = cwd.to_string_lossy().into_owned();
+		}
+		match self.start_reopened(&spawn, identity, window) {
 			Ok(()) => self.started(spawn.pane, from, skip, restart_id),
 			Err(error) => {
 				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");

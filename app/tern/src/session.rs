@@ -1588,8 +1588,8 @@ impl Session {
 		id
 	}
 
-	/// Explicit and inherited paths are already resolved. Otherwise the
-	/// session's host supplies its Start folder, including the host default.
+	/// A new pane starts in its given directory or its Session's Start folder.
+	/// On a remote host, bare `~` is the daemon's Start folder marker.
 	fn launch_pane(
 		&self,
 		id: u64,
@@ -1597,20 +1597,23 @@ impl Session {
 		cwd: Option<PathBuf>,
 		command: Option<String>,
 	) -> Pane {
-		if let Some(path) = cwd {
-			return Pane::new(id, path, command);
-		}
-		let mut pane = Pane::new(id, self.start_folder(space), command);
-		let host = hosts::host_of(space);
-		if !hosts::on_this_machine(host)
-			&& (self.supports_space_start_folder(host)
-				|| self
-					.space_of(space)
-					.is_some_and(|s| s.start_folder.is_some()))
-		{
-			pane.folder_of = Some(hosts::native(space));
-		}
-		pane
+		let cwd = cwd.unwrap_or_else(|| self.start_folder(space));
+		let folder_of = if !hosts::on_this_machine(hosts::host_of(space)) && cwd.as_os_str() == "~" {
+			self.remote_folder_of(space)
+		} else {
+			None
+		};
+		Pane { folder_of, ..Pane::new(id, cwd, command) }
+	}
+
+	/// New hosts resolve Start folders by Session. Old hosts can still use
+	/// their Global folder unless that would silently ignore an override.
+	fn remote_folder_of(&self, space: u64) -> Option<u64> {
+		(self.supports_space_start_folder(hosts::host_of(space))
+			|| self
+				.space_of(space)
+				.is_some_and(|s| s.start_folder.is_some()))
+		.then(|| hosts::native(space))
 	}
 
 	/// Adds new block `pane` (not yet in a tab; the caller puts it there
@@ -1687,9 +1690,19 @@ impl Session {
 		let name = self.host(host).map_or_default(|h| h.name.clone());
 		// The shell setting names a program on this machine.
 		let program = self.settings.shell_program();
-		let expected = self
-			.pane(id)
-			.and_then(|p| self.expected_shell_bar(prompt, host, &p.dir.path));
+		let Some(pane) = self.pane(id) else {
+			return;
+		};
+		let expected = self.expected_shell_bar(prompt, host, &pane.dir.path);
+		let folder_of = if !here && pane.dir.path.as_os_str() == "~" {
+			// New panes may not be placed yet; once placed, use their current
+			// Session rather than the launch hint or the active Session.
+			self
+				.pane_space(id)
+				.map_or(pane.folder_of, |space| self.remote_folder_of(space))
+		} else {
+			None
+		};
 		let (cols, rows) = self.start_size(id);
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
@@ -1729,7 +1742,7 @@ impl Session {
 			});
 			return;
 		}
-		if pane.folder_of.is_some()
+		if folder_of.is_some()
 			&& let Some(daemon) = daemon
 			&& daemon.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL
 		{
@@ -1748,10 +1761,11 @@ impl Session {
 		let shell = pane.agent.command.is_none() && pane.plugin.is_none();
 		let reopens = pane.reopens.take();
 		if let Some(daemon) = daemon {
+			pane.folder_of = None;
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
 				cwd: stencil_files::proto::path_string(&pane.dir.path),
-				folder_of: pane.folder_of.take(),
+				folder_of,
 				program,
 				args,
 				cols,
@@ -1987,7 +2001,7 @@ impl Session {
 	fn open_new_tab(&mut self, blocks: NewBlocks) {
 		let host = self.current_host();
 		let dir = self.tab_dir();
-		if dir.is_none()
+		if dir.as_ref().is_none_or(|path| path.as_os_str() == "~")
 			&& self.current_space().start_folder.is_some()
 			&& !self.supports_space_start_folder(host)
 		{

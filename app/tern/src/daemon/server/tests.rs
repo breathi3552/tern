@@ -1400,6 +1400,7 @@ fn folder_window(daemon: &mut Daemon, id: u64, version: u32, window: &str, every
 fn start_folder_spawn_uses_the_target_session_in_visible_windows_only() {
 	let run = tempfile::tempdir().unwrap();
 	let project = run.path().join("project files");
+	let edited = run.path().join("new project");
 	let (_wakeup, notes) = channel().unwrap();
 	let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
 	let first = folder_window(&mut daemon, 1, wire::VERSION, "", false);
@@ -1410,25 +1411,28 @@ fn start_folder_spawn_uses_the_target_session_in_visible_windows_only() {
 		{"id": 9, "name": "Target", "start_folder": project},
 	]});
 	daemon.note(Note::Request(2, Request::Layout(layout.to_string())));
-	let mut launch = |from, inbox: &Frames, pane, session| {
-		daemon.note(Note::Request(
-			from,
-			Request::Spawn(Spawn {
-				pane,
-				cwd: "~".into(),
-				folder_of: Some(session),
-				program: if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into(),
-				args: Vec::new(),
-				cols: 80,
-				rows: 24,
-				theme: None,
-				keep_open: false,
-				prompt: None,
-				plugin: None,
-				limits: None,
-				reopens: None,
-			}),
-		));
+	let launch = |daemon: &mut Daemon, from, inbox: &Frames, pane, session, restart| {
+		let spawn = Spawn {
+			pane,
+			cwd: "~".into(),
+			folder_of: Some(session),
+			program: if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into(),
+			args: Vec::new(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+			reopens: None,
+		};
+		let request = if restart {
+			Request::RestartPane { id: 7, spawn }
+		} else {
+			Request::Spawn(spawn)
+		};
+		daemon.note(Note::Request(from, request));
 		daemon.note(Note::Request(from, Request::Inspect { id: 1 }));
 		received(inbox)
 			.find_map(|reply| match reply {
@@ -1438,12 +1442,24 @@ fn start_folder_spawn_uses_the_target_session_in_visible_windows_only() {
 			.map(|p| PathBuf::from(p.cwd))
 			.expect("started pane")
 	};
-	assert_eq!(launch(3, &phone, 10, 9), crate::session::home_dir());
+	assert_eq!(launch(&mut daemon, 3, &phone, 10, 9, false), crate::session::home_dir());
 	std::fs::create_dir(&project).unwrap();
-	assert_eq!(launch(2, &second, 11, 9), project);
-	assert_eq!(launch(3, &phone, 12, 9), project);
-	assert_eq!(launch(1, &first, 13, 9), Settings::load().start_folder_dir());
-	assert_eq!(launch(2, &second, 14, 8), crate::session::home_dir());
+	assert_eq!(launch(&mut daemon, 2, &second, 11, 9, false), project);
+	assert_eq!(launch(&mut daemon, 3, &phone, 12, 9, false), project);
+	assert_eq!(launch(&mut daemon, 1, &first, 13, 9, false), Settings::load().start_folder_dir());
+	assert_eq!(launch(&mut daemon, 2, &second, 14, 8, false), crate::session::home_dir());
+
+	std::fs::create_dir(&edited).unwrap();
+	let mut layout = layout;
+	layout["spaces"][1]["start_folder"] = serde_json::json!(edited);
+	daemon.note(Note::Request(2, Request::Layout(layout.to_string())));
+	assert_eq!(launch(&mut daemon, 3, &phone, 12, 9, true), edited);
+	layout["spaces"][1]
+		.as_object_mut()
+		.unwrap()
+		.remove("start_folder");
+	daemon.note(Note::Request(2, Request::Layout(layout.to_string())));
+	assert_eq!(launch(&mut daemon, 3, &phone, 12, 9, true), Settings::load().start_folder_dir());
 }
 
 #[test]

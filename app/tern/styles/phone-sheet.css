@@ -504,13 +504,20 @@
 			display: none;
 		}
 	}
-	#tn-ph-session-folder-done[disabled] {
-		color: var(--t3);
-	}
 
 	.ph-session-folder {
 		.ph-session-folder-field {
 			margin: 12px calc(var(--ps-card-in) + 16px) 0;
+
+			&::after {
+				content: "";
+				display: block;
+				height: 1px;
+				background: var(--l2);
+			}
+			&:focus-within::after {
+				background: var(--accent-ink);
+			}
 		}
 		.ph-session-folder-label {
 			color: var(--t2);
@@ -522,16 +529,12 @@
 			min-height: 44px;
 			padding: 0;
 			border: 0;
-			border-bottom: 1px solid var(--l2);
 			border-radius: 0;
+			outline: none;
 			background: transparent;
 			color: var(--t1);
 			caret-color: var(--accent-ink);
 			font: 400 var(--tp-text)/var(--tp-text-lh) var(--sans);
-
-			&:focus {
-				border-bottom-color: var(--accent-ink);
-			}
 		}
 		.ph-session-folder-suggestion {
 			padding-block: 8px;

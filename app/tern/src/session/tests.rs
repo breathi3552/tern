@@ -368,7 +368,9 @@ fn remote_session_start_folders_use_host_session_ids_and_require_peer_support() 
 	let space = s.space;
 	let spawned_dir = || {
 		sent.lock().drain(..).find_map(|request| match request {
-			Request::Spawn(spawn) => Some((spawn.cwd, spawn.folder_of)),
+			Request::Spawn(spawn) | Request::RestartPane { spawn, .. } => {
+				Some((spawn.cwd, spawn.folder_of))
+			},
 			_ => None,
 		})
 	};
@@ -410,6 +412,42 @@ fn remote_session_start_folders_use_host_session_ids_and_require_peer_support() 
 	assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(space)))));
 	s.settings.new_blocks = crate::settings::NewBlocks::Shell;
 
+	let fallback = || Some(("~".into(), Some(hosts::native(space))));
+	let agent = s
+		.new_tab_with(Launch { command: Some("echo agent".into()), ..Launch::default() })
+		.unwrap();
+	assert_eq!(spawned_dir(), fallback());
+	let other = s.new_space_on(host, Some("Other".into()));
+	sent.lock().clear();
+	s.split_at(agent, Dir::Right, Launch::default()).unwrap();
+	assert_eq!(spawned_dir(), fallback(), "split uses the target, not the active Session");
+	s.restart(agent);
+	assert_eq!(spawned_dir(), fallback(), "restart uses the target's Session");
+	s.new_tab();
+	assert_eq!(spawned_dir(), Some(("~".into(), Some(hosts::native(other)))));
+
+	s.switch_space(space);
+	s.focus(agent);
+	s.settings.new_tabs = TabDir::Focused;
+	s.new_tab();
+	assert_eq!(spawned_dir(), fallback(), "Current directory falls back for an agent");
+	let workplane = s.new_workplane();
+	s.split_at(workplane, Dir::Right, Launch::default())
+		.unwrap();
+	assert_eq!(spawned_dir(), fallback(), "non-program blocks also carry unresolved cwd");
+	for (cwd, expected) in [("~", fallback()), ("~/project", Some(("~/project".into(), None)))] {
+		s.new_tab_in(PathBuf::from(cwd));
+		assert_eq!(spawned_dir(), expected, "explicit cwd {cwd}");
+	}
+	let dir = &mut s.pane_mut(agent).unwrap().dir;
+	dir.path = PathBuf::from("/srv/reported");
+	dir.reported = true;
+	s.restart(agent);
+	assert_eq!(spawned_dir(), Some(("/srv/reported".into(), None)));
+	s.split_at(agent, Dir::Right, Launch::default()).unwrap();
+	assert_eq!(spawned_dir(), Some(("/srv/reported".into(), None)));
+	s.settings.new_tabs = TabDir::Home;
+
 	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
 	s.out.toasts.clear();
 	s.new_tab();
@@ -422,6 +460,11 @@ fn remote_session_start_folders_use_host_session_ids_and_require_peer_support() 
 	);
 	s.new_tab_with(Launch { command: Some("echo blocked".into()), ..Launch::default() });
 	assert_eq!(spawned_dir(), None, "an implicit command directory must not bypass the override");
+	let blocked = s.focus_id().unwrap();
+	client.pretend_level(SESSION_START_FOLDER_LEVEL);
+	s.retry(blocked);
+	assert_eq!(spawned_dir(), fallback(), "retry after a host upgrade");
+	client.pretend_level(SESSION_START_FOLDER_LEVEL - 1);
 
 	s.new_tab_in(PathBuf::from("an explicitly requested folder"));
 	assert_eq!(spawned_dir(), Some(("an explicitly requested folder".into(), None)));
