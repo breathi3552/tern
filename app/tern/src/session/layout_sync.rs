@@ -13,12 +13,91 @@
 //! revision and structure the daemon last kept for the window, and the
 //! window's edits waiting for their answer.
 
-use std::collections::{HashSet, VecDeque};
+use std::{
+	collections::{HashSet, VecDeque},
+	sync::{Arc, OnceLock, Weak},
+	time::Duration,
+};
 
 use serde::Serialize;
+use web_time::Instant;
 
-use super::attach::{SavedPane, SavedTab, Structure};
+use super::{
+	Session,
+	attach::{SavedPane, SavedTab, Structure},
+	hosts::{HostId, HostState},
+};
 use crate::layout::{Axis, Dir, Node, Sheet, Split};
+
+/// Leave room for the control relay's own ten-second timeout.
+const FOLDER_WRITE_TIMEOUT: Duration = Duration::from_secs(8);
+
+#[derive(Clone, Copy, Debug)]
+enum FolderOutcome {
+	Kept,
+	Conflict,
+	Unknown,
+}
+
+#[derive(Debug)]
+struct PendingFolder {
+	id:       u64,
+	path:     Option<String>,
+	first:    Option<u64>,
+	deadline: Instant,
+	outcome:  OnceLock<FolderOutcome>,
+}
+
+/// Completion of an automation edit, separate from the optimistic view.
+#[derive(Debug)]
+pub(crate) struct FolderWrite {
+	deadline: Instant,
+	pending:  Option<(HostId, u64, Arc<PendingFolder>)>,
+}
+
+impl FolderWrite {
+	pub(super) fn kept() -> Self {
+		Self { deadline: Instant::now(), pending: None }
+	}
+
+	pub(crate) const fn deadline(&self) -> Instant {
+		self.deadline
+	}
+
+	pub(crate) fn result(&self, session: &Session, now: Instant) -> Option<Result<(), String>> {
+		let Some((host, incarnation, pending)) = &self.pending else {
+			return Some(Ok(()));
+		};
+		let outcome = if let Some(outcome) = pending.outcome.get() {
+			*outcome
+		} else if now >= self.deadline
+			|| !session.host(*host).is_some_and(|h| {
+				h.link.incarnation == *incarnation
+					&& h.link.attached()
+					&& matches!(h.link.state, HostState::Connected | HostState::Stalled)
+			}) {
+			*pending.outcome.get_or_init(|| FolderOutcome::Unknown)
+		} else {
+			return None;
+		};
+		Some(match outcome {
+			FolderOutcome::Kept => Ok(()),
+			FolderOutcome::Conflict => {
+				Err(stencil_i18n::tr!("cli.session_hosts.start_folder_conflict").into_owned())
+			},
+			FolderOutcome::Unknown => {
+				Err(stencil_i18n::tr!("cli.session_hosts.start_folder_outcome_unknown").into_owned())
+			},
+		})
+	}
+}
+
+fn has_folder(structure: &Structure, id: u64, path: Option<&str>) -> bool {
+	structure
+		.spaces
+		.iter()
+		.any(|space| space.id == id && space.start_folder.as_deref() == path)
+}
 
 /// What a window knows of the structure its daemon keeps for it.
 #[derive(Debug, Default)]
@@ -32,6 +111,8 @@ pub struct LayoutSync {
 	/// The window's edits the daemon has not answered yet, oldest first:
 	/// their ids and structures.
 	unanswered:          VecDeque<(u64, String)>,
+	/// Automation receipts; dropping a caller's handle drops its interest.
+	folders:             Vec<Weak<PendingFolder>>,
 	/// The window's structure as it took the welcome's (JSON), until it
 	/// publishes or takes another: how it shows that one (its own session,
 	/// tab and size), which is no edit of the window's.
@@ -43,8 +124,8 @@ impl LayoutSync {
 	/// connection's welcome carried (the daemon knows the window holds it),
 	/// and which the window shows as `own`.
 	pub(super) fn welcomed(&mut self, json: String, own: String) {
-		*self =
-			Self { revision: 0, confirmed: json, unanswered: VecDeque::new(), own_welcome: own };
+		self.abandon_folder_writes();
+		*self = Self { confirmed: json, own_welcome: own, ..Self::default() };
 	}
 
 	/// The window sent its structure `json` as edit `id`.
@@ -64,6 +145,64 @@ impl LayoutSync {
 		!self.unanswered.is_empty()
 	}
 
+	pub(super) fn watch_folder(
+		&mut self,
+		host: HostId,
+		incarnation: u64,
+		id: u64,
+		path: Option<&str>,
+	) -> FolderWrite {
+		if !self.waiting() && has_folder(&self.kept(), id, path) {
+			return FolderWrite::kept();
+		}
+		let deadline = Instant::now() + FOLDER_WRITE_TIMEOUT;
+		let pending = Arc::new(PendingFolder {
+			id,
+			path: path.map(str::to_owned),
+			first: self.unanswered.back().map(|&(id, _)| id),
+			deadline,
+			outcome: OnceLock::new(),
+		});
+		self.folders.retain(|folder| folder.strong_count() != 0);
+		self.folders.push(Arc::downgrade(&pending));
+		FolderWrite { deadline, pending: Some((host, incarnation, pending)) }
+	}
+
+	pub(super) fn abandon_folder_writes(&mut self) {
+		self.finish_folders(|_| Some(FolderOutcome::Unknown));
+	}
+
+	/// A rebase preserved a competing edit instead of this folder.
+	pub(super) fn check_rebased_folders(&mut self, structure: &Structure) {
+		self.finish_folders(|folder| {
+			(!has_folder(structure, folder.id, folder.path.as_deref()))
+				.then_some(FolderOutcome::Conflict)
+		});
+	}
+
+	fn finish_folders(&mut self, mut outcome: impl FnMut(&PendingFolder) -> Option<FolderOutcome>) {
+		if self.folders.is_empty() {
+			return;
+		}
+		let now = Instant::now();
+		self.folders.retain(|weak| {
+			let Some(folder) = weak.upgrade() else {
+				return false;
+			};
+			let answer = if now >= folder.deadline {
+				Some(FolderOutcome::Unknown)
+			} else {
+				outcome(&folder)
+			};
+			if let Some(answer) = answer {
+				let _ = folder.outcome.set(answer);
+				false
+			} else {
+				true
+			}
+		});
+	}
+
 	/// The daemon answered edit `id`: it kept it (`swapped`) as revision
 	/// `revision`, or refused it. Answers come in the order the edits went,
 	/// so older ones still waiting went on a connection since lost, and no
@@ -76,6 +215,14 @@ impl LayoutSync {
 			if sent == id && swapped {
 				self.revision = revision;
 				self.confirmed = json;
+				if !self.folders.is_empty() {
+					let kept = self.kept();
+					self.finish_folders(|folder| {
+						(folder.first.is_none_or(|first| id >= first)
+							&& has_folder(&kept, folder.id, folder.path.as_deref()))
+						.then_some(FolderOutcome::Kept)
+					});
+				}
 			}
 		}
 	}

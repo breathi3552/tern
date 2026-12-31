@@ -327,7 +327,7 @@ fn build_registry() -> Vec<Builtin> {
 			},
 		},
 		Builtin {
-			run:        |app, call, _| session(app, &call.args).into(),
+			run:        |app, call, _| session(app, &call.args),
 			access:     Access::ByArgs(|args| !matches!(arg_str(args, "operation"), "" | "list")),
 			visibility: Visibility::Shared,
 			tool:       Tool {
@@ -805,12 +805,12 @@ enum Settle {
 pub enum Outcome {
 	/// Its answer.
 	Now(Answer),
-	/// It waits for a terminal's output ([`finish`]).
+	/// It waits for an external operation.
 	Wait(Pending),
 }
 
 /// A host tool waiting for terminal output, a Lua coroutine, a process
-/// sample, a host's settings or a canvas picture.
+/// sample, a host's settings or layout edit, or a canvas picture.
 pub enum Pending {
 	/// A terminal's command output.
 	Term(Wait),
@@ -821,6 +821,8 @@ pub enum Pending {
 	Processes(ProcessWait),
 	/// A remote host's daemon answering for its settings.
 	HostPrefs(ops::settings::HostWait),
+	/// The owning host acknowledging a session folder edit.
+	SessionFolder(crate::session::FolderWrite),
 	/// A canvas shot's picture being drawn.
 	Shot(super::canvas::ShotWait),
 }
@@ -834,6 +836,7 @@ impl Pending {
 			Self::Lua(call) => super::lua::step(app, call, now),
 			Self::Processes(wait) => wait.step(app, now),
 			Self::HostPrefs(wait) => wait.step(app, now),
+			Self::SessionFolder(wait) => folder_answer(app, wait, now),
 			Self::Shot(wait) => wait.step(now),
 		}
 	}
@@ -846,17 +849,19 @@ impl Pending {
 			Self::Lua(call) => call.due(now),
 			Self::Processes(wait) => wait.due(now),
 			Self::HostPrefs(wait) => wait.due(app, now),
+			Self::SessionFolder(wait) => wait.result(&app.session, now).is_some(),
 			Self::Shot(wait) => wait.due(now),
 		}
 	}
 
 	/// The next driver slice, process poll or terminal deadline.
 	#[cfg(wasm)]
-	pub const fn deadline(&self) -> Instant {
+	pub fn deadline(&self) -> Instant {
 		match self {
 			Self::Term(wait) => deadline(wait),
 			Self::Processes(wait) => wait.deadline(),
 			Self::HostPrefs(wait) => wait.deadline(),
+			Self::SessionFolder(wait) => wait.deadline(),
 			Self::Shot(wait) => wait.deadline(),
 		}
 	}
@@ -869,6 +874,7 @@ impl Pending {
 			Self::Lua(call) => call.next(),
 			Self::Processes(wait) => wait.deadline(),
 			Self::HostPrefs(wait) => wait.deadline(),
+			Self::SessionFolder(wait) => wait.deadline(),
 			Self::Shot(wait) => wait.deadline(),
 		}
 	}
@@ -1384,8 +1390,25 @@ fn actions(app: &mut Tern, args: &Value) -> Answer {
 	json_answer(json!({ "actions": rows }))
 }
 
-fn session(app: &mut Tern, args: &Value) -> Answer {
-	ops::places::session(app, args).map_or_else(Answer::err, json_answer)
+fn session(app: &mut Tern, args: &Value) -> Outcome {
+	if arg_str(args, "operation") != "set_start_folder" {
+		return ops::places::session(app, args)
+			.map_or_else(Answer::err, json_answer)
+			.into();
+	}
+	match ops::places::set_start_folder(app, args) {
+		Ok(wait) => match folder_answer(app, &wait, Instant::now()) {
+			Some(answer) => answer.into(),
+			None => Outcome::Wait(Pending::SessionFolder(wait)),
+		},
+		Err(why) => Answer::err(why).into(),
+	}
+}
+
+fn folder_answer(app: &Tern, wait: &crate::session::FolderWrite, now: Instant) -> Option<Answer> {
+	wait.result(&app.session, now).map(|result| {
+		result.map_or_else(Answer::err, |()| json_answer(ops::places::current_session(app)))
+	})
 }
 
 /// The block `spec` names (empty: the focused one).

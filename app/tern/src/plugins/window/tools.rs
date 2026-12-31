@@ -448,7 +448,7 @@ mod tests {
 			daemon::{
 				client::{self, Welcome},
 				identity::Identity,
-				wire::SESSION_START_FOLDER_LEVEL,
+				wire::{Reply, Request, SESSION_START_FOLDER_LEVEL},
 			},
 			session::hosts::{self, HostState},
 		};
@@ -481,11 +481,42 @@ mod tests {
 					.collect(),
 			);
 		};
-		let call = |app: &mut Tern, args: Value| {
+		let start = |app: &mut Tern, args: Value| {
 			let globals = app.plugins.registry.plugins[0].vm.lua().globals();
 			globals.set("ARGS", args.to_string()).unwrap();
 			globals.set("RESULT", mlua::Value::Nil).unwrap();
 			assert!(run_action(app, "plugin.helper.session-folder"));
+			poll(app);
+		};
+		let call = |app: &mut Tern, args: Value| {
+			start(app, args);
+			result(app)
+		};
+		let pending = |app: &Tern| {
+			app.plugins.registry.plugins[0]
+				.vm
+				.lua()
+				.globals()
+				.get::<mlua::Value>("RESULT")
+				.unwrap()
+				.is_nil()
+		};
+		let answer_host = |app: &mut Tern, client: &client::Client, requests: Vec<Request>| {
+			let (id, base) = requests
+				.into_iter()
+				.rev()
+				.find_map(|request| match request {
+					Request::SwapLayout { id, base, .. } => Some((id, base)),
+					_ => None,
+				})
+				.expect("folder edit sent a layout swap");
+			client::receive_reply(client, Reply::LayoutSwapped {
+				id,
+				swapped: true,
+				revision: base + 1,
+			});
+			app.session.poll();
+			crate::plugins::pending::poll(app);
 			poll(app);
 			result(app)
 		};
@@ -501,21 +532,32 @@ mod tests {
 		};
 		let set_args = |path: &str| json!({"operation": "set_start_folder", "path": path});
 		let old = SESSION_START_FOLDER_LEVEL - 1;
-		let (local_client, _local_requests) = client::recording(old, None);
+		let (local_client, local_requests) = client::recording(old, None);
 		app.session.attach(local_client.clone(), welcome(old));
 		assert_eq!(call(&mut app, set_args("unsupported"))["error"], true);
 		local_client.pretend_level(SESSION_START_FOLDER_LEVEL);
-		assert_eq!(call(&mut app, set_args("local"))["error"], false);
+		start(&mut app, set_args("local"));
+		assert!(pending(&app));
+		let answered =
+			answer_host(&mut app, &local_client, std::mem::take(&mut *local_requests.lock()));
+		assert_eq!(answered["error"], false);
 		let local = app.session.space;
-		let (client, _requests) = client::recording(SESSION_START_FOLDER_LEVEL, None);
+		let (client, requests) = client::recording(SESSION_START_FOLDER_LEVEL, None);
 		let host = app
 			.session
-			.attach_client("test@folder.invalid", client, welcome(SESSION_START_FOLDER_LEVEL))
+			.attach_client("test@folder.invalid", client.clone(), welcome(SESSION_START_FOLDER_LEVEL))
 			.unwrap();
 		let block = app.session.focus_id().unwrap();
 		assert_eq!(hosts::host_of(block), host);
 		let raw = format!(r"  ..\my work\{block}  ");
-		assert_eq!(call(&mut app, set_args(&raw))["error"], false);
+		start(&mut app, set_args(&raw));
+		assert!(pending(&app));
+		let answered = answer_host(&mut app, &client, std::mem::take(&mut *requests.lock()));
+		assert_eq!(answered["error"], false);
+		let updated: Value = serde_json::from_str(answered["text"].as_str().unwrap()).unwrap();
+		let rows = updated["sessions"]["rows"].as_array().unwrap();
+		let remote = rows.iter().find(|row| row["current"] == true).unwrap();
+		assert_eq!(remote["start_folder"], raw);
 		assert_eq!(call(&mut app, json!({"operation": "set_start_folder"}))["error"], true);
 
 		set(&mut app, false);
@@ -542,7 +584,10 @@ mod tests {
 		assert_eq!(local["start_folder"], "local");
 
 		set(&mut app, true);
-		assert_eq!(call(&mut app, set_args(""))["error"], false);
+		start(&mut app, set_args(""));
+		assert!(pending(&app));
+		let answered = answer_host(&mut app, &client, std::mem::take(&mut *requests.lock()));
+		assert_eq!(answered["error"], false);
 		let listed = folders(&mut app);
 		let remote = listed["rows"]
 			.as_array()

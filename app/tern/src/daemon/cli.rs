@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// The commands, as `tern <command>` (`crate::completion` completes each).
-pub(crate) const COMMANDS: [&str; 37] = [
+pub(crate) const COMMANDS: [&str; 36] = [
 	"ls",
 	"inspect",
 	"new",
@@ -44,7 +44,6 @@ pub(crate) const COMMANDS: [&str; 37] = [
 	"park",
 	"unpark",
 	"rename",
-	"set",
 	"focus",
 	"close",
 	"kill",
@@ -75,7 +74,7 @@ pub(crate) const COMMANDS: [&str; 37] = [
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 55] = [
+pub(crate) const SYNTAX: [(&str, &str); 54] = [
 	("ls", "tern ls [--json]                          "),
 	("inspect", "tern inspect [--json]                     "),
 	("new", "tern new session NAME [LAUNCH]                "),
@@ -90,7 +89,6 @@ pub(crate) const SYNTAX: [(&str, &str); 55] = [
 	("park", "tern park BLOCK                           "),
 	("unpark", "tern unpark BLOCK [SESSION] [--no-focus]  "),
 	("rename", "tern rename SESSION|BLOCK NAME            "),
-	("set", "tern set session-start-folder SESSION [--] PATH"),
 	("focus", "tern focus BLOCK                          "),
 	("close", "tern close BLOCK"),
 	("kill", "tern kill session SESSION"),
@@ -153,7 +151,6 @@ const SYNTAX_DESCRIPTIONS: [Option<&str>; SYNTAX.len()] = [
 	Some("daemon.cli.park_summary"),
 	Some("daemon.cli.unpark_summary"),
 	Some("daemon.cli.rename_summary"),
-	None,
 	Some("daemon.cli.focus_summary"),
 	None,
 	None,
@@ -212,7 +209,7 @@ fn block_note() -> std::borrow::Cow<'static, str> {
 }
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 21] = [
+const DETAILS: [(&str, &str); 20] = [
 	("record", "daemon.cli.record_details"),
 	("move", "daemon.cli.move_details"),
 	("download", "daemon.cli.download_details"),
@@ -224,7 +221,6 @@ const DETAILS: [(&str, &str); 21] = [
 	("agents", "daemon.cli.agents_details"),
 	("pip", "daemon.cli.pip_details"),
 	("dock", "daemon.cli.dock_details"),
-	("set", "daemon.cli.set_session_start_folder_details"),
 	("park", "daemon.cli.park_details"),
 	("unpark", "daemon.cli.unpark_details"),
 	("open", "daemon.cli.open_details"),
@@ -778,18 +774,6 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let block = script.resolve(target)?;
 			script.rename_tab(block, Some(*name))?;
 			done(json, "block", block)?;
-			Ok(ExitCode::SUCCESS)
-		},
-		("set", ["session-start-folder", session, path @ ..])
-			if path.len() + args.command.len() == 1 =>
-		{
-			args.allow(&[])?;
-			let path = match path {
-				[path] => *path,
-				_ => &args.command[0],
-			};
-			let session = args.script()?.set_session_start_folder(session, path)?;
-			done(json, "session", session)?;
 			Ok(ExitCode::SUCCESS)
 		},
 		("focus", [block]) => {

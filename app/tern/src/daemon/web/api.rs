@@ -38,6 +38,8 @@
 //! `end_on_success`? (its program exiting with status 0 ends its session).
 //! A session's `start_folder` is its saved path expression, not a block's
 //! `cwd` or the host's default. The setter stores nonblank paths as supplied.
+//! For the setter, a numeric `session` selects only by ID; a string uses
+//! the usual session lookup (ID as text or name).
 //! `wait` answers on a connection of its own, so requests after it are not
 //! held up; `events` replaces the connection's earlier subscription. Socket
 //! reads, writes and event delivery share the user I/O runtime; synchronous
@@ -566,7 +568,11 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 		},
 		"set_session_start_folder" => {
 			let p: SetSessionStartFolderParams = params(raw)?;
-			let session = script.set_session_start_folder(&p.session.spec(), &p.path)?;
+			let session = match p.session {
+				Name::Id(id) => id,
+				Name::Text(name) => script.session(&name)?,
+			};
+			script.set_session_start_folder(session, &p.path)?;
 			Ok(json!({ "session": session }))
 		},
 		"pip" => {

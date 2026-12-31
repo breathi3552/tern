@@ -37,8 +37,9 @@ blocks, showing a toast rather than failing the script. Toggle the lock
 again to unlock it. Confirmation and unsaved-data questions can leave the
 session open; a successful command reply does not mean it was closed.
 
-`session close`, `sessions` and `session start-folder` settle for 450 ms
-without waiting for a prompt, confirmation or palette choice. The other
+`session close` and `sessions` settle for 450 ms without waiting for a
+prompt, confirmation or palette choice. `session start-folder` waits for
+the host to accept the change. The other
 commands wait until visible program panes reach a prompt or end, then
 settle for 450 ms. Switching to a busy session can hit the normal 20-second
 timeout.
@@ -51,20 +52,20 @@ The lock is not exposed in state. `palette` holds the switcher's query and
 
 ### Session start folder
 
-Set a [session's start folder](../guide/tabs-panes-sessions.md#session-start-folder)
-without switching sessions or moving running programs. From a shell, use a
-session name or the id from `tern ls --json`. Use the id for names that
-occur more than once. Pass `--window KEY` to work in another window.
+`tern ctl` sets the [start folder](../guide/tabs-panes-sessions.md#session-start-folder)
+of the current session. Switch first to change another session. Running
+programs keep their working directories.
 
 ```sh
-tern set session-start-folder api "~/work/my api"
+tern ctl 'session switch api'
+tern ctl 'session start-folder "~/work/my api"'
 tern ls --json
-tern set session-start-folder api ""
+tern ctl 'session start-folder ""'
 ```
 
-In a window script, `session start-folder "~/work/my api"` sets the current
-session's folder. With `ctl`, keep the inner quotes so the script receives
-one argument, even when it's empty: `tern ctl 'session start-folder ""'`.
+Keep the inner quotes so the script receives one argument, even when it's
+empty. If the connection drops or the command times out, check the saved
+value before retrying.
 
 The WebSocket `/api` method `set_session_start_folder` takes `session` and
 `path`. It returns the session id in `result.session`. For example:

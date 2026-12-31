@@ -551,6 +551,8 @@ fn the_api_sets_and_clears_raw_session_start_folders_without_retargeting() {
 
 	// "0" is a name here, not a session id.
 	assert_eq!(api.call(SET, json!({ "session": "0", "path": "~" })), json!({ "session": shown }));
+	let missing_id = api.answer(SET, json!({ "session": 0, "path": "" }));
+	assert_eq!(missing_id["error"]["kind"], "not_found", "{missing_id}");
 	let raw = r" ../files with spaces\work ";
 	assert_eq!(
 		api.call(SET, json!({ "session": "work", "path": raw })),

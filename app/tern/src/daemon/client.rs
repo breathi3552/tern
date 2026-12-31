@@ -3735,6 +3735,10 @@ pub(crate) fn with_test_window(test: impl FnOnce(&Path, &Client, Welcome)) {
 		Client::await_daemon(&socket, "", DaemonStart::Launch, Attach::Restore).unwrap();
 	test(&socket, &window, welcome);
 	window.shared.send(&Request::Stop);
+	// Like the launch-race test, don't wait for Windows directory-watch cancellation.
+	#[cfg(windows)]
+	drop(server);
+	#[cfg(not(windows))]
 	server.join().unwrap().unwrap();
 }
 
@@ -3773,6 +3777,13 @@ pub(crate) fn recording(level: u32, room: Option<Room>) -> (Client, Arc<Mutex<Ve
 	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 	shared.welcomed(0, level, room);
 	(Client::from_shared(shared), sent)
+}
+
+/// Delivers a daemon reply to a recording client through the normal protocol
+/// ingress.
+#[cfg(all(test, desktop))]
+pub(crate) fn receive_reply(client: &Client, reply: Reply) {
+	client.shared.apply(reply);
 }
 
 /// Drops `client`'s link, as an outage does (window tests).

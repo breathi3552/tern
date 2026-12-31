@@ -82,8 +82,26 @@ pub fn session(app: &mut Tern, args: &Value) -> Result<Value, String> {
 	if operation == "create" {
 		Ok(json!({ "created": id, "sessions": sessions(app, &caps, true) }))
 	} else {
-		Ok(json!({ "current_session": app.session.space, "sessions": sessions(app, &caps, true) }))
+		Ok(current_session(app))
 	}
+}
+
+/// The shared direct tool's result for a change that did not create a session.
+pub fn current_session(app: &Tern) -> Value {
+	json!({ "current_session": app.session.space, "sessions": sessions(app, &Caps::default(), true) })
+}
+
+/// Starts a direct session folder edit; the caller waits for the owning host.
+pub fn set_start_folder(
+	app: &mut Tern,
+	args: &Value,
+) -> Result<crate::session::FolderWrite, String> {
+	let id = resolve_session(app, args.get("session"))?;
+	let path = args
+		.get("path")
+		.and_then(Value::as_str)
+		.ok_or_else(crate::session::start_folder_path_error)?;
+	app.session.edit_session_start_folder(id, path)
 }
 
 /// Applies a shared lifecycle operation without constructing unused inspection
@@ -119,13 +137,6 @@ pub fn change_session(app: &mut Tern, args: &Value, cwd: Option<PathBuf>) -> Res
 				);
 			};
 			app.session.rename_space(id, name.to_owned());
-		},
-		"set_start_folder" => {
-			let path = args
-				.get("path")
-				.and_then(Value::as_str)
-				.ok_or_else(|| String::from("set_start_folder requires a string path"))?;
-			app.session.edit_session_start_folder(id, path)?;
 		},
 		"close" => app.session.close_space(id),
 		_ => {

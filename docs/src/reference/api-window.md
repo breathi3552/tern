@@ -2468,15 +2468,15 @@ Close ends programs without interactive confirmation or lock guards; closing
 the final session leaves it open and empty.
 
 `cx.sessions:set_start_folder(spec, path)` takes the same target as `:rename`
-and a required string. It saves the [session start folder](../scripts/sessions.md#session-start-folder)
-without switching to that session. Pass `""` to inherit the global start
-folder again. `start_folder` is the original string or `nil` when inherited.
-The `cwd` passed to `:create` doesn't set it.
+and a required string. It returns an `Awaitable<boolean>` that resolves to
+`true` when the host accepts the change, without switching sessions.
+Pass `""` to inherit the global start folder again. `start_folder` is the
+original string or `nil` when inherited. The `cwd` passed to `:create`
+doesn't set it. In a Carly script:
 
 ```lua
 local id = cx.sessions:current().id
-cx.sessions:set_start_folder(id, "~/work/my api")
-cx.sessions:set_start_folder(id, "")
+return await(cx.sessions:set_start_folder(id, "~/work/my api"))
 ```
 
 `cx.hosts:list()` and `:current()` return machines with identity chains,

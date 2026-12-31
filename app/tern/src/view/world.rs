@@ -2806,55 +2806,66 @@ mod tests {
 
 	#[cfg(hosts)]
 	#[test]
-	fn start_folder_script_publishes_quoted_paths_and_clears_but_rejects_missing_arguments() {
+	fn start_folder_ctl_waits_for_the_daemon_and_reports_a_stale_write() {
+		use std::time::{Duration, Instant};
+
 		use scenario::World as _;
 
 		use crate::daemon::{client::with_test_window, script::Script};
 
 		let commands = Commands::world::<World>();
-		let apply = |app: &mut Tern, line: &str| {
-			let cmd = scenario::parse_line::<World>(&commands, line)?;
-			let Some(scenario::Command::World(world)) = cmd else {
-				return Err(format!("not a world command: {line}"));
-			};
-			world.run(app).map(|_| ()).map_err(|err| err.to_string())
+		let parse = |line: &str| match scenario::parse_line::<World>(&commands, line) {
+			Ok(Some(scenario::Command::World(world))) => Ok(world),
+			other => Err(format!("{other:?}")),
 		};
+		let run = |app: &mut Tern, command: World| {
+			let deadline = Instant::now() + Duration::from_secs(5);
+			let Settle::Retry(ready) = command.run(app).expect("starts the control write") else {
+				panic!("the control command completed without waiting for the daemon");
+			};
+			while !ready(app) {
+				assert!(Instant::now() < deadline, "control retry did not settle");
+				app.poll();
+				std::thread::sleep(Duration::from_millis(1));
+			}
+			assert!(!matches!(command.run(app)?, Settle::Retry(_)));
+			Ok::<_, CommandError>(())
+		};
+		assert!(parse("session start-folder").is_err());
+		assert!(parse("session start-folder two words").is_err());
+
 		with_test_window(|socket, window, welcome| {
 			let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 			app.session.attach(window.clone(), welcome);
-			apply(&mut app, "session rename Primary").unwrap();
-			apply(&mut app, "session start-folder ~").unwrap();
-			apply(&mut app, "session new Secondary").unwrap();
-
 			let target = app.session.space;
 			let before = app.state();
 			let check = |app: &mut Tern, expected: Option<&str>| {
-				// Flush window writes before a separate CLI connection reads.
-				window.inspect().unwrap();
 				let tree = Script::connect_in(socket, "").unwrap().tree();
-				let shown = tree.sessions.iter().find(|row| row.shown).unwrap();
+				let shown = tree.sessions.into_iter().find(|row| row.shown).unwrap();
 				assert_eq!(shown.id, target);
 				assert_eq!(shown.start_folder.as_deref(), expected);
-				let primary = tree
-					.sessions
-					.iter()
-					.find(|row| row.name == "Primary")
-					.unwrap();
-				assert_eq!(primary.start_folder.as_deref(), Some("~"));
-
 				let state = app.state();
 				assert_eq!(state["focused"]["id"], before["focused"]["id"]);
 				assert_eq!(state["focused"]["cwd"], before["focused"]["cwd"]);
 				let rows = state["sessions"].as_array().unwrap();
 				let current = rows.iter().find(|row| row["current"] == true).unwrap();
-				assert_eq!(current["name"], "Secondary");
 				assert_eq!(current.get("start_folder"), Some(&json!(expected)));
+				shown.name
 			};
-			apply(&mut app, r#"session start-folder "  C:\\work files\\next  ""#).unwrap();
-			assert!(apply(&mut app, "session start-folder").is_err());
-			assert!(apply(&mut app, "session start-folder two words").is_err());
-			check(&mut app, Some(r"  C:\work files\next  "));
-			apply(&mut app, r#"session start-folder """#).unwrap();
+
+			let set = parse(r#"session start-folder "  C:\\work files\\next  ""#).unwrap();
+			run(&mut app, set).unwrap();
+			let old = Some(r"  C:\work files\next  ");
+			check(&mut app, old);
+
+			// The window still has the old revision when it starts the write.
+			let mut script = Script::connect_in(socket, "").unwrap();
+			script.rename_session(target, "Renamed elsewhere").unwrap();
+			let stale = run(&mut app, parse("session start-folder ~/other").unwrap());
+			assert!(matches!(stale, Err(CommandError::Failed(_))));
+			assert_eq!(check(&mut app, old), "Renamed elsewhere");
+
+			run(&mut app, parse(r#"session start-folder """#).unwrap()).unwrap();
 			check(&mut app, None);
 		});
 	}

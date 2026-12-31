@@ -49,7 +49,7 @@
 //!   (`tern::plain`).
 //! - `tern plugin list|reload|dir|install|remove|link|unlink|types …` manages
 //!   the plugins in the plugins directory (`tern::plugins::cli`).
-//! - `tern ls|inspect|new|split|run|move|rename|set|focus|close|kill|wait|
+//! - `tern ls|inspect|new|split|run|move|rename|focus|close|kill|wait|
 //!   keep-open|send|capture|process|events …` script the sessions through the
 //!   daemon; every window follows live (`tern ls --help`, `tern::daemon::cli`).
 //! - `tern restart` restarts Tern as installed now: every window opens again

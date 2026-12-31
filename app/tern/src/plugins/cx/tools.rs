@@ -191,17 +191,18 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 		}
 		app_ids(&app.session, &name, &mut args);
 		let call = Call { id: String::new(), name, args, origin: Origin::User };
+		// Numbers in session paths are never pane ids, even in deferred answers.
+		let translate_ids = match call.name.as_str() {
+			"session" => false,
+			"inspect" if call.args["object"] == "sessions" => false,
+			_ => true,
+		};
 		match tools::run_builtin(&mut app, builtin, &call, &cx.caller) {
 			Outcome::Now(answer) => {
 				let data = Awaitable::hold(lua, "tool")?;
 				let id = data.borrow::<Awaitable>()?.id;
-				// Numbers in session paths are never pane ids.
-				let pane_ids = match call.name.as_str() {
-					"session" => None,
-					"inspect" if call.args["object"] == "sessions" => None,
-					_ => Some(&app.session),
-				};
-				let value = from_json(lua, &answer_json(answer, pane_ids))?;
+				let value =
+					from_json(lua, &answer_json(answer, translate_ids.then_some(&app.session)))?;
 				Awaitable::settle(lua, id, Ok(value));
 				Ok(data)
 			},
@@ -211,7 +212,7 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 				crate::plugins::pending::hold(lua, &mut app, "tool", None, move |app, now| {
 					wait
 						.step(app, now)
-						.map(|answer| Ok(answer_json(answer, Some(&app.session))))
+						.map(|answer| Ok(answer_json(answer, translate_ids.then_some(&app.session))))
 				})
 			},
 		}

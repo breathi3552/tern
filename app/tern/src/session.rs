@@ -3719,26 +3719,51 @@ impl Session {
 		true
 	}
 
-	/// Sets the raw Start folder from automation. A remote edit needs a live
-	/// link, not just a client that can hold requests while reconnecting.
-	pub(crate) fn edit_session_start_folder(&mut self, id: u64, path: &str) -> Result<(), String> {
+	/// Sets the raw Start folder from automation. Attached windows report
+	/// success only once their daemon has kept the change.
+	pub(crate) fn edit_session_start_folder(
+		&mut self,
+		id: u64,
+		path: &str,
+	) -> Result<FolderWrite, String> {
 		let host = hosts::host_of(id);
-		if !hosts::on_this_machine(host)
-			&& !self.host(host).is_some_and(|h| {
-				h.link.state == hosts::HostState::Connected && h.link.client().is_some()
-			}) {
+		let local = hosts::on_this_machine(host);
+		let linked = self
+			.host(host)
+			.filter(|h| h.link.state == hosts::HostState::Connected);
+		let client = linked.and_then(|h| h.link.client());
+		#[cfg(native)]
+		let local_opening =
+			local && (self.restarting_daemon() || (client.is_none() && self.opening_daemon()));
+		#[cfg(not(native))]
+		let local_opening = false;
+		if linked.is_none() || local_opening || (client.is_none() && !local) {
 			return Err(stencil_i18n::tr!("cli.session_hosts.the_host_is_not_connected").into_owned());
 		}
-		// A standalone window needs no daemon. An attached local one must
-		// support the same writes as scripts connected to it directly.
-		let old_local = hosts::on_this_machine(host)
-			&& self
-				.screen_client(host)
-				.is_some_and(|c| c.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL);
-		if old_local || !self.set_session_start_folder(id, path) {
+		if client.is_some_and(|c| {
+			c.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL || !c.swaps_layouts()
+		}) {
 			return Err(stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned());
 		}
-		Ok(())
+		let attached = client.is_some();
+		if !self.set_session_start_folder(id, path) {
+			return Err(stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned());
+		}
+		if !attached {
+			return Ok(FolderWrite::kept());
+		}
+		// The view setter already publishes remote edits before a tab can open.
+		if local {
+			self.publish();
+		}
+		let h = self
+			.host_mut(host)
+			.expect("the edited host remains registered");
+		let path = (!path.trim().is_empty()).then_some(path);
+		Ok(h
+			.ids
+			.sync
+			.watch_folder(host, h.link.incarnation, hosts::native(id), path))
 	}
 
 	/// The spaces in the vertical tab list's order: by host (in host
@@ -5173,6 +5198,10 @@ impl NotificationFilters {
 	}
 }
 
+pub(crate) fn start_folder_path_error() -> String {
+	stencil_i18n::tr!("cli.plugins_ops_places.set_start_folder_requires_a_string_path").into_owned()
+}
+
 mod arrangement;
 mod bundled;
 #[cfg(desktop)]
@@ -5216,6 +5245,7 @@ mod handoff;
 pub mod host_prefs;
 pub mod hosts;
 mod layout_sync;
+pub(crate) use layout_sync::FolderWrite;
 pub mod mark;
 pub mod notebook;
 pub mod park;

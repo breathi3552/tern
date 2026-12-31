@@ -147,11 +147,19 @@ impl Sess {
 				s.color_space(space, color);
 			},
 			Self::StartFolder(path) => {
-				s.edit_session_start_folder(s.space, path)
-					.map_err(CommandError::Failed)?;
-				// Publish like a rename, without waiting for the shell running ctl.
+				if app.start_folder_write.is_none() {
+					app.start_folder_write = Some(
+						s.edit_session_start_folder(s.space, path)
+							.map_err(CommandError::Failed)?,
+					);
+				}
+				let Some(result) = start_folder_result(app) else {
+					return Ok(Settle::Retry(|app| start_folder_result(app).is_some()));
+				};
+				app.start_folder_write = None;
+				result.map_err(CommandError::Failed)?;
 				app.render();
-				return Ok(Settle::After(SETTLED_MS));
+				return Ok(Settle::NONE);
 			},
 			Self::Close => {
 				let space = s.space;
@@ -217,6 +225,13 @@ impl Sess {
 			_ => None,
 		}
 	}
+}
+
+/// A retry observes the original write, not the session the window now shows.
+fn start_folder_result(app: &Tern) -> Option<Result<(), String>> {
+	app.start_folder_write
+		.as_ref()?
+		.result(&app.session, web_time::Instant::now())
 }
 
 /// What [`Sess::Settled`] asked the daemons of blocks' hosts.

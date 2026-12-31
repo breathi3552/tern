@@ -1276,7 +1276,8 @@ declare extern type SessionsCx with
 	--- Renames the specified session; blank names error.
 	function rename(self, session: SessionSpec?, name: string): ()
 	--- Sets the raw Start folder without switching sessions; blank paths clear it.
-	function set_start_folder(self, session: SessionSpec?, path: string): ()
+	--- Resolves to true once the host accepts the change, or fails with an error.
+	function set_start_folder(self, session: SessionSpec?, path: string): Awaitable<boolean>
 	--- Ends the session's programs; the only remaining session stays open and empty.
 	--- Raw close ignores interactive confirmation and locks, like cx.layout:close.
 	function close(self, session: SessionSpec?): ()
