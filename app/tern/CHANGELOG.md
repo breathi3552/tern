@@ -80,7 +80,6 @@ versions (`src/changelog.rs`).
 - Window plugins can read what each pane's program reports with `cx.session:panes()`, follow it with `status_changed`, and see the program in front with `foreground_program` (macOS and Linux hosts)
 - Plugins can open a tab in a named session, created when missing, with the `session` option of `cx.layout:new_tab` and `cx.layout:tab`; `focus = true` on a pane in a `cx.layout:tab` spec focuses it
 - `cx.agents:list()` and `tern inspect --json` name the session of each open agent chat as `acp_session`, so a plugin or script can reopen the same conversation
-- Window plugins can pass a remote session ID from `cx.sessions` or `tern.tools` back to `tern.tools` without converting it first
 - Plugin panes can update visible rows while you scroll instead of waiting for you to stop
 - `cx:pick` and `cx:prompt` can open like the command palette (`placement = "window"`)
 - Programs can draw an icon over the first character of an editor decoration or Markdown mark (`leadingIcon`), and plugins can draw a crossed bell with the `bell-off` icon
@@ -180,6 +179,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Window plugins could get “Unknown session” when passing a remote session ID from `cx.sessions` or `tern.tools` back to `tern.tools`
 - Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
 - Blank screenshot tiles in agent chats when a picture's middle is empty, and dark transparent pictures vanishing on dark themes
 - The window could freeze shortly after launch or while Carly saved task history on a slow disk, or when a window plugin listed panes as a remote pane processed output

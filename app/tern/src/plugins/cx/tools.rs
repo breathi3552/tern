@@ -54,31 +54,32 @@ fn permissions(lua: &Lua, app: &Tern, caller: &Caller) -> mlua::Result<(bool, bo
 	Ok((can_read, can_write))
 }
 
-/// The block an SDK id `value` (a number, or one written out) names, as the
-/// id the tools resolve; anything else (a title, `@focused`, Tern's own id
-/// from a tool's text) stays as it is.
-fn app_block(session: &Session, value: &mut Json) {
+/// Native ids from older tool text are outside the SDK's exact range.
+fn tool_id(value: &Json) -> Option<u64> {
 	let n = match value {
 		Json::Number(n) => n.as_i64(),
 		Json::String(spec) => spec.trim().parse::<i64>().ok(),
 		_ => None,
-	};
-	if let Some(id) = n.map(app_id).filter(|&id| session.pane(id).is_some()) {
+	}?;
+	(0..1 << 53).contains(&n).then(|| app_id(n))
+}
+
+fn app_block(session: &Session, value: &mut Json) {
+	if let Some(id) = tool_id(value).filter(|&id| session.pane(id).is_some()) {
 		*value = Json::String(id.to_string());
 	}
 }
 
-/// Converts the place arguments declared by the shared tools. Session name
-/// strings (including native ids written out) are already tool specs.
+/// `tasks` reads its `block` as an SDK id itself.
 fn app_ids(session: &Session, name: &str, args: &mut Json) {
 	if name == "tasks" {
 		return;
 	}
 	if matches!(name, "session" | "open" | "arrange")
 		&& let Some(value) = args.get_mut("session")
-		&& let Some(id) = value.as_i64().filter(|&id| id >= 0)
+		&& let Some(id) = tool_id(value).filter(|&id| session.space_of(id).is_some())
 	{
-		*value = app_id(id).into();
+		*value = id.into();
 	}
 	if let Some(block) = args.get_mut("block") {
 		app_block(session, block);
@@ -94,142 +95,58 @@ fn app_ids(session: &Session, name: &str, args: &mut Json) {
 	}
 }
 
-/// `text` with the ids of another host's blocks as the SDK numbers them
-/// ([`lua_id`]); this machine's are the same either way.
+/// Translate live pane and session ids, not digits in JSON names or paths.
 fn sdk_ids(session: &Session, text: String) -> String {
 	if !session
 		.panes
 		.iter()
-		.any(|pane| hosts::host_of(pane.id) != hosts::LOCAL)
+		.any(|p| hosts::host_of(p.id) != hosts::LOCAL)
+		&& !session
+			.spaces
+			.iter()
+			.any(|s| hosts::host_of(s.id) != hosts::LOCAL)
 	{
 		return text;
 	}
-	let mut out = String::with_capacity(text.len());
-	let mut rest = text.as_str();
-	while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
-		let end = rest[start..]
-			.find(|c: char| !c.is_ascii_digit())
-			.map_or(rest.len(), |len| start + len);
-		out.push_str(&rest[..start]);
-		let digits = &rest[start..end];
-		match digits.parse::<u64>() {
-			Ok(id) if hosts::host_of(id) != hosts::LOCAL && session.pane(id).is_some() => {
-				let _ = write!(out, "{}", lua_id(id));
+	let json = text.starts_with(['{', '[']);
+	let bytes = text.as_bytes();
+	let mut quoted = false;
+	let mut out = String::new();
+	let mut copied = 0;
+	let mut at = 0;
+	while at < bytes.len() {
+		match bytes[at] {
+			b'"' if json => quoted = !quoted,
+			b'\\' if quoted => at += 1,
+			b'0'..=b'9' if !quoted => {
+				let start = at;
+				while at < bytes.len() && bytes[at].is_ascii_digit() {
+					at += 1;
+				}
+				if let Ok(id) = text[start..at].parse::<u64>()
+					&& hosts::host_of(id) != hosts::LOCAL
+					&& (session.pane(id).is_some() || session.space_of(id).is_some())
+				{
+					out.push_str(&text[copied..start]);
+					let _ = write!(out, "{}", lua_id(id));
+					copied = at;
+				}
+				continue;
 			},
-			_ => out.push_str(digits),
+			_ => {},
 		}
-		rest = &rest[end..];
+		at += 1;
 	}
-	out.push_str(rest);
+	if copied == 0 {
+		return text;
+	}
+	out.push_str(&text[copied..]);
 	out
 }
 
-/// The JSON response shapes with session ids. Other tools' text does not
-/// carry structured session ids, even if it happens to contain JSON.
-#[derive(Clone, Copy)]
-enum SessionFields {
-	Operation,
-	Window,
-	Sessions,
-	Rows,
-}
-
-fn session_fields(call: &Call) -> Option<SessionFields> {
-	match call.name.as_str() {
-		"session" => Some(SessionFields::Operation),
-		"inspect" => match call
-			.args
-			.get("object")
-			.and_then(Json::as_str)
-			.unwrap_or("window")
-		{
-			"window" => Some(SessionFields::Window),
-			"sessions" => Some(SessionFields::Sessions),
-			"tabs" | "panes" | "agents" => Some(SessionFields::Rows),
-			_ => None,
-		},
-		_ => None,
-	}
-}
-
-fn sdk_session_field(value: &mut Json, key: &str) {
-	if let Some(field) = value.get_mut(key)
-		&& let Some(id) = field.as_u64()
-	{
-		*field = lua_id(id).into();
-	}
-}
-
-fn sdk_session_rows(page: &mut Json, key: &str) {
-	if let Some(rows) = page.get_mut("rows").and_then(Json::as_array_mut) {
-		for row in rows {
-			sdk_session_field(row, key);
-		}
-	}
-}
-
-// Keep the existing inspect block-id conversion on JSON numbers, without
-// interpreting paths, names or other string contents as IDs.
-fn sdk_inspect_blocks(session: &Session, value: &mut Json) {
-	match value {
-		Json::Array(items) => items
-			.iter_mut()
-			.for_each(|item| sdk_inspect_blocks(session, item)),
-		Json::Object(fields) => fields
-			.values_mut()
-			.for_each(|item| sdk_inspect_blocks(session, item)),
-		Json::Number(n) => {
-			if let Some(id) = n.as_u64()
-				&& hosts::host_of(id) != hosts::LOCAL
-				&& session.pane(id).is_some()
-			{
-				*n = lua_id(id).into();
-			}
-		},
-		_ => {},
-	}
-}
-
-fn sdk_session_ids(session: &Session, text: String, shape: SessionFields) -> String {
-	let Ok(mut value) = serde_json::from_str::<Json>(&text) else {
-		return text;
-	};
-	match shape {
-		SessionFields::Operation | SessionFields::Window => {
-			sdk_session_field(&mut value, "current_session");
-			sdk_session_field(&mut value, "created");
-			sdk_session_rows(&mut value, "id");
-			if let Some(sessions) = value.get_mut("sessions") {
-				sdk_session_rows(sessions, "id");
-			}
-			for key in ["tabs", "panes"] {
-				if let Some(page) = value.get_mut(key) {
-					sdk_session_rows(page, "session");
-				}
-			}
-		},
-		SessionFields::Sessions => sdk_session_rows(&mut value, "id"),
-		SessionFields::Rows => sdk_session_rows(&mut value, "session"),
-	}
-	if !matches!(shape, SessionFields::Operation | SessionFields::Sessions)
-		&& session
-			.panes
-			.iter()
-			.any(|pane| hosts::host_of(pane.id) != hosts::LOCAL)
-	{
-		sdk_inspect_blocks(session, &mut value);
-	}
-	value.to_string()
-}
-
-fn answer_json(session: &Session, answer: Answer, shape: Option<SessionFields>) -> Json {
+fn answer_json(session: &Session, answer: Answer) -> Json {
 	let mut out = Map::with_capacity(3);
-	let text = if let Some(shape) = shape.filter(|_| !answer.error) {
-		sdk_session_ids(session, answer.text, shape)
-	} else {
-		sdk_ids(session, answer.text)
-	};
-	out.insert(String::from("text"), Json::String(text));
+	out.insert(String::from("text"), Json::String(sdk_ids(session, answer.text)));
 	out.insert(String::from("error"), Json::Bool(answer.error));
 	if !answer.images.is_empty() {
 		out.insert(
@@ -295,12 +212,11 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 		}
 		app_ids(&app.session, &name, &mut args);
 		let call = Call { id: String::new(), name, args, origin: Origin::User };
-		let shape = session_fields(&call);
 		match tools::run_builtin(&mut app, builtin, &call, &cx.caller) {
 			Outcome::Now(answer) => {
 				let data = Awaitable::hold(lua, "tool")?;
 				let id = data.borrow::<Awaitable>()?.id;
-				let value = from_json(lua, &answer_json(&app.session, answer, shape))?;
+				let value = from_json(lua, &answer_json(&app.session, answer))?;
 				Awaitable::settle(lua, id, Ok(value));
 				Ok(data)
 			},
@@ -310,7 +226,7 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 				crate::plugins::pending::hold(lua, &mut app, "tool", None, move |app, now| {
 					wait
 						.step(app, now)
-						.map(|answer| Ok(answer_json(&app.session, answer, shape)))
+						.map(|answer| Ok(answer_json(&app.session, answer)))
 				})
 			},
 		}
