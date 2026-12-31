@@ -3735,7 +3735,7 @@ pub(crate) fn with_test_window(test: impl FnOnce(&Path, &Client, Welcome)) {
 		Client::await_daemon(&socket, "", DaemonStart::Launch, Attach::Restore).unwrap();
 	test(&socket, &window, welcome);
 	window.shared.send(&Request::Stop);
-	// Like the launch-race test, don't wait for Windows directory-watch cancellation.
+	// Directory watch cancellation can block on Windows.
 	#[cfg(windows)]
 	drop(server);
 	#[cfg(not(windows))]
@@ -3779,8 +3779,7 @@ pub(crate) fn recording(level: u32, room: Option<Room>) -> (Client, Arc<Mutex<Ve
 	(Client::from_shared(shared), sent)
 }
 
-/// Delivers a daemon reply to a recording client through the normal protocol
-/// ingress.
+/// Delivers a daemon reply to a recording client.
 #[cfg(all(test, desktop))]
 pub(crate) fn receive_reply(client: &Client, reply: Reply) {
 	client.shared.apply(reply);

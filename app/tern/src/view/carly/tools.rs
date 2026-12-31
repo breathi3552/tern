@@ -1396,12 +1396,13 @@ fn session(app: &mut Tern, args: &Value) -> Outcome {
 			.map_or_else(Answer::err, json_answer)
 			.into();
 	}
-	match ops::places::set_start_folder(app, args) {
-		Ok(wait) => match folder_answer(app, &wait, Instant::now()) {
-			Some(answer) => answer.into(),
-			None => Outcome::Wait(Pending::SessionFolder(wait)),
-		},
-		Err(why) => Answer::err(why).into(),
+	let wait = match ops::places::set_start_folder(app, args) {
+		Ok(wait) => wait,
+		Err(why) => return Answer::err(why).into(),
+	};
+	match folder_answer(app, &wait, Instant::now()) {
+		Some(answer) => answer.into(),
+		None => Outcome::Wait(Pending::SessionFolder(wait)),
 	}
 }
 

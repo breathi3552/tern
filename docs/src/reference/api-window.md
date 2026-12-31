@@ -1220,6 +1220,8 @@ the first 25 sessions. For the next page, call `inspect` with
 `object = "sessions"` and `from = 26`.
 Use `operation = "set_start_folder"` with `path` and an optional `session`
 (default current) to change it. Setting and clearing both require `tools.write`.
+The tool waits for host acceptance. Check the result's `error` flag before
+using the updated session list.
 
 ## Window cx
 
@@ -2470,9 +2472,10 @@ the final session leaves it open and empty.
 `cx.sessions:set_start_folder(spec, path)` takes the same target as `:rename`
 and a required string. It returns an `Awaitable<boolean>` that resolves to
 `true` when the host accepts the change, without switching sessions.
-Pass `""` to inherit the global start folder again. `start_folder` is the
-original string or `nil` when inherited. The `cwd` passed to `:create`
-doesn't set it. In a Carly script:
+An empty or whitespace-only string restores inheritance from **Global start
+folder**. `start_folder` is the original string or `nil` when inherited.
+The `cwd` passed to `:create` doesn't set it. If the connection drops or
+the request times out, check the saved value before retrying. In a Carly script:
 
 ```lua
 local id = cx.sessions:current().id

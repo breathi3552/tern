@@ -3719,8 +3719,7 @@ impl Session {
 		true
 	}
 
-	/// Sets the raw Start folder from automation. Attached windows report
-	/// success only once their daemon has kept the change.
+	/// Automation waits for the daemon to accept the edit.
 	pub(crate) fn edit_session_start_folder(
 		&mut self,
 		id: u64,
@@ -3740,19 +3739,17 @@ impl Session {
 		if linked.is_none() || local_opening || (client.is_none() && !local) {
 			return Err(stencil_i18n::tr!("cli.session_hosts.the_host_is_not_connected").into_owned());
 		}
-		if client.is_some_and(|c| {
-			c.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL || !c.swaps_layouts()
-		}) {
-			return Err(stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned());
-		}
 		let attached = client.is_some();
-		if !self.set_session_start_folder(id, path) {
+		if client.is_some_and(|c| {
+			!c.swaps_layouts()
+				|| (local && c.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL)
+		}) || !self.set_session_start_folder(id, path)
+		{
 			return Err(stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned());
 		}
 		if !attached {
 			return Ok(FolderWrite::kept());
 		}
-		// The view setter already publishes remote edits before a tab can open.
 		if local {
 			self.publish();
 		}

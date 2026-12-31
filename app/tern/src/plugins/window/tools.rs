@@ -481,8 +481,8 @@ mod tests {
 					.collect(),
 			);
 		};
+		let globals = app.plugins.registry.plugins[0].vm.lua().globals();
 		let start = |app: &mut Tern, args: Value| {
-			let globals = app.plugins.registry.plugins[0].vm.lua().globals();
 			globals.set("ARGS", args.to_string()).unwrap();
 			globals.set("RESULT", mlua::Value::Nil).unwrap();
 			assert!(run_action(app, "plugin.helper.session-folder"));
@@ -492,15 +492,7 @@ mod tests {
 			start(app, args);
 			result(app)
 		};
-		let pending = |app: &Tern| {
-			app.plugins.registry.plugins[0]
-				.vm
-				.lua()
-				.globals()
-				.get::<mlua::Value>("RESULT")
-				.unwrap()
-				.is_nil()
-		};
+		let pending = || globals.get::<mlua::Value>("RESULT").unwrap().is_nil();
 		let answer_host = |app: &mut Tern, client: &client::Client, requests: Vec<Request>| {
 			let (id, base) = requests
 				.into_iter()
@@ -537,7 +529,7 @@ mod tests {
 		assert_eq!(call(&mut app, set_args("unsupported"))["error"], true);
 		local_client.pretend_level(SESSION_START_FOLDER_LEVEL);
 		start(&mut app, set_args("local"));
-		assert!(pending(&app));
+		assert!(pending());
 		let answered =
 			answer_host(&mut app, &local_client, std::mem::take(&mut *local_requests.lock()));
 		assert_eq!(answered["error"], false);
@@ -547,11 +539,10 @@ mod tests {
 			.session
 			.attach_client("test@folder.invalid", client.clone(), welcome(SESSION_START_FOLDER_LEVEL))
 			.unwrap();
-		let block = app.session.focus_id().unwrap();
-		assert_eq!(hosts::host_of(block), host);
-		let raw = format!(r"  ..\my work\{block}  ");
-		start(&mut app, set_args(&raw));
-		assert!(pending(&app));
+		assert_eq!(hosts::host_of(app.session.space), host);
+		let raw = r"  ..\my work\2026  ";
+		start(&mut app, set_args(raw));
+		assert!(pending());
 		let answered = answer_host(&mut app, &client, std::mem::take(&mut *requests.lock()));
 		assert_eq!(answered["error"], false);
 		let updated: Value = serde_json::from_str(answered["text"].as_str().unwrap()).unwrap();
@@ -585,7 +576,7 @@ mod tests {
 
 		set(&mut app, true);
 		start(&mut app, set_args(""));
-		assert!(pending(&app));
+		assert!(pending());
 		let answered = answer_host(&mut app, &client, std::mem::take(&mut *requests.lock()));
 		assert_eq!(answered["error"], false);
 		let listed = folders(&mut app);

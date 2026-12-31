@@ -1458,7 +1458,13 @@ impl Script {
 				.iter_mut()
 				.find(|x| x.id == session)
 				.ok_or_else(|| {
-					io::Error::new(io::ErrorKind::NotFound, format!("no session with id {session}"))
+					io::Error::new(
+						io::ErrorKind::NotFound,
+						stencil_i18n::tr!(
+							"blocks.park.no_session_n",
+							space = stencil_i18n::Arg::display(&session),
+						),
+					)
 				})?;
 			if space.start_folder.as_deref() != path {
 				space.start_folder = path.map(str::to_owned);

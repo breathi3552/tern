@@ -41,38 +41,40 @@ enum FolderOutcome {
 
 #[derive(Debug)]
 struct PendingFolder {
-	id:       u64,
-	path:     Option<String>,
-	first:    Option<u64>,
-	deadline: Instant,
-	outcome:  OnceLock<FolderOutcome>,
+	host:        HostId,
+	incarnation: u64,
+	id:          u64,
+	path:        Option<String>,
+	first:       Option<u64>,
+	deadline:    Instant,
+	outcome:     OnceLock<FolderOutcome>,
 }
 
 /// Completion of an automation edit, separate from the optimistic view.
 #[derive(Debug)]
-pub(crate) struct FolderWrite {
-	deadline: Instant,
-	pending:  Option<(HostId, u64, Arc<PendingFolder>)>,
-}
+pub(crate) struct FolderWrite(Option<Arc<PendingFolder>>);
 
 impl FolderWrite {
-	pub(super) fn kept() -> Self {
-		Self { deadline: Instant::now(), pending: None }
+	pub(super) const fn kept() -> Self {
+		Self(None)
 	}
 
-	pub(crate) const fn deadline(&self) -> Instant {
-		self.deadline
+	pub(crate) fn deadline(&self) -> Instant {
+		self
+			.0
+			.as_ref()
+			.map_or_else(Instant::now, |write| write.deadline)
 	}
 
 	pub(crate) fn result(&self, session: &Session, now: Instant) -> Option<Result<(), String>> {
-		let Some((host, incarnation, pending)) = &self.pending else {
+		let Some(pending) = &self.0 else {
 			return Some(Ok(()));
 		};
 		let outcome = if let Some(outcome) = pending.outcome.get() {
 			*outcome
-		} else if now >= self.deadline
-			|| !session.host(*host).is_some_and(|h| {
-				h.link.incarnation == *incarnation
+		} else if now >= pending.deadline
+			|| !session.host(pending.host).is_some_and(|h| {
+				h.link.incarnation == pending.incarnation
 					&& h.link.attached()
 					&& matches!(h.link.state, HostState::Connected | HostState::Stalled)
 			}) {
@@ -155,17 +157,18 @@ impl LayoutSync {
 		if !self.waiting() && has_folder(&self.kept(), id, path) {
 			return FolderWrite::kept();
 		}
-		let deadline = Instant::now() + FOLDER_WRITE_TIMEOUT;
 		let pending = Arc::new(PendingFolder {
+			host,
+			incarnation,
 			id,
 			path: path.map(str::to_owned),
 			first: self.unanswered.back().map(|&(id, _)| id),
-			deadline,
+			deadline: Instant::now() + FOLDER_WRITE_TIMEOUT,
 			outcome: OnceLock::new(),
 		});
 		self.folders.retain(|folder| folder.strong_count() != 0);
 		self.folders.push(Arc::downgrade(&pending));
-		FolderWrite { deadline, pending: Some((host, incarnation, pending)) }
+		FolderWrite(Some(pending))
 	}
 
 	pub(super) fn abandon_folder_writes(&mut self) {
@@ -190,16 +193,14 @@ impl LayoutSync {
 				return false;
 			};
 			let answer = if now >= folder.deadline {
-				Some(FolderOutcome::Unknown)
+				FolderOutcome::Unknown
+			} else if let Some(answer) = outcome(&folder) {
+				answer
 			} else {
-				outcome(&folder)
+				return true;
 			};
-			if let Some(answer) = answer {
-				let _ = folder.outcome.set(answer);
-				false
-			} else {
-				true
-			}
+			let _ = folder.outcome.set(answer);
+			false
 		});
 	}
 
