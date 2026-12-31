@@ -3,9 +3,8 @@
 //! model (`tools` for read-only discovery, context and read tools;
 //! `tools.write` for mutating tools).
 //!
-//! Pane ids cross as the SDK numbers them ([`lua_id`]), both ways: what
-//! `cx` hands out names the same block here, and the ids in a tool's text
-//! go back to `cx`.
+//! Pane and session ids cross as the SDK numbers them ([`lua_id`]), both
+//! ways: what `cx` hands out names the same place here.
 
 use std::fmt::Write as _;
 
@@ -69,11 +68,17 @@ fn app_block(session: &Session, value: &mut Json) {
 	}
 }
 
-/// Tool `name`'s `args` with the blocks they name as the tools resolve them.
-/// `tasks` reads its `block` as an SDK id itself.
+/// Converts the place arguments declared by the shared tools. Session name
+/// strings (including native ids written out) are already tool specs.
 fn app_ids(session: &Session, name: &str, args: &mut Json) {
 	if name == "tasks" {
 		return;
+	}
+	if matches!(name, "session" | "open" | "arrange")
+		&& let Some(value) = args.get_mut("session")
+		&& let Some(id) = value.as_i64().filter(|&id| id >= 0)
+	{
+		*value = app_id(id).into();
 	}
 	if let Some(block) = args.get_mut("block") {
 		app_block(session, block);
@@ -119,9 +124,112 @@ fn sdk_ids(session: &Session, text: String) -> String {
 	out
 }
 
-fn answer_json(session: &Session, answer: Answer) -> Json {
+/// The JSON response shapes with session ids. Other tools' text does not
+/// carry structured session ids, even if it happens to contain JSON.
+#[derive(Clone, Copy)]
+enum SessionFields {
+	Operation,
+	Window,
+	Sessions,
+	Rows,
+}
+
+fn session_fields(call: &Call) -> Option<SessionFields> {
+	match call.name.as_str() {
+		"session" => Some(SessionFields::Operation),
+		"inspect" => match call
+			.args
+			.get("object")
+			.and_then(Json::as_str)
+			.unwrap_or("window")
+		{
+			"window" => Some(SessionFields::Window),
+			"sessions" => Some(SessionFields::Sessions),
+			"tabs" | "panes" | "agents" => Some(SessionFields::Rows),
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
+fn sdk_session_field(value: &mut Json, key: &str) {
+	if let Some(field) = value.get_mut(key)
+		&& let Some(id) = field.as_u64()
+	{
+		*field = lua_id(id).into();
+	}
+}
+
+fn sdk_session_rows(page: &mut Json, key: &str) {
+	if let Some(rows) = page.get_mut("rows").and_then(Json::as_array_mut) {
+		for row in rows {
+			sdk_session_field(row, key);
+		}
+	}
+}
+
+// Keep the existing inspect block-id conversion on JSON numbers, without
+// interpreting paths, names or other string contents as IDs.
+fn sdk_inspect_blocks(session: &Session, value: &mut Json) {
+	match value {
+		Json::Array(items) => items
+			.iter_mut()
+			.for_each(|item| sdk_inspect_blocks(session, item)),
+		Json::Object(fields) => fields
+			.values_mut()
+			.for_each(|item| sdk_inspect_blocks(session, item)),
+		Json::Number(n) => {
+			if let Some(id) = n.as_u64()
+				&& hosts::host_of(id) != hosts::LOCAL
+				&& session.pane(id).is_some()
+			{
+				*n = lua_id(id).into();
+			}
+		},
+		_ => {},
+	}
+}
+
+fn sdk_session_ids(session: &Session, text: String, shape: SessionFields) -> String {
+	let Ok(mut value) = serde_json::from_str::<Json>(&text) else {
+		return text;
+	};
+	match shape {
+		SessionFields::Operation | SessionFields::Window => {
+			sdk_session_field(&mut value, "current_session");
+			sdk_session_field(&mut value, "created");
+			sdk_session_rows(&mut value, "id");
+			if let Some(sessions) = value.get_mut("sessions") {
+				sdk_session_rows(sessions, "id");
+			}
+			for key in ["tabs", "panes"] {
+				if let Some(page) = value.get_mut(key) {
+					sdk_session_rows(page, "session");
+				}
+			}
+		},
+		SessionFields::Sessions => sdk_session_rows(&mut value, "id"),
+		SessionFields::Rows => sdk_session_rows(&mut value, "session"),
+	}
+	if !matches!(shape, SessionFields::Operation | SessionFields::Sessions)
+		&& session
+			.panes
+			.iter()
+			.any(|pane| hosts::host_of(pane.id) != hosts::LOCAL)
+	{
+		sdk_inspect_blocks(session, &mut value);
+	}
+	value.to_string()
+}
+
+fn answer_json(session: &Session, answer: Answer, shape: Option<SessionFields>) -> Json {
 	let mut out = Map::with_capacity(3);
-	out.insert(String::from("text"), Json::String(sdk_ids(session, answer.text)));
+	let text = if let Some(shape) = shape.filter(|_| !answer.error) {
+		sdk_session_ids(session, answer.text, shape)
+	} else {
+		sdk_ids(session, answer.text)
+	};
+	out.insert(String::from("text"), Json::String(text));
 	out.insert(String::from("error"), Json::Bool(answer.error));
 	if !answer.images.is_empty() {
 		out.insert(
@@ -187,11 +295,12 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 		}
 		app_ids(&app.session, &name, &mut args);
 		let call = Call { id: String::new(), name, args, origin: Origin::User };
+		let shape = session_fields(&call);
 		match tools::run_builtin(&mut app, builtin, &call, &cx.caller) {
 			Outcome::Now(answer) => {
 				let data = Awaitable::hold(lua, "tool")?;
 				let id = data.borrow::<Awaitable>()?.id;
-				let value = from_json(lua, &answer_json(&app.session, answer))?;
+				let value = from_json(lua, &answer_json(&app.session, answer, shape))?;
 				Awaitable::settle(lua, id, Ok(value));
 				Ok(data)
 			},
@@ -201,7 +310,7 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 				crate::plugins::pending::hold(lua, &mut app, "tool", None, move |app, now| {
 					wait
 						.step(app, now)
-						.map(|answer| Ok(answer_json(&app.session, answer)))
+						.map(|answer| Ok(answer_json(&app.session, answer, shape)))
 				})
 			},
 		}

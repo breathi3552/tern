@@ -440,6 +440,82 @@ mod tests {
 	}
 
 	#[test]
+	fn remote_session_ids_round_trip_between_lists_and_tools() {
+		use crate::session::{Tab, hosts};
+
+		let entry = r#"
+			local tern = require("tern")
+			local function decoded(result, err)
+				assert(not err and result and not result.error, err or (result and result.text))
+				return tern.json.decode(result.text)
+			end
+			tern.command({
+				id = "trip",
+				title = "Trip",
+				run = function(cx)
+					local far
+					for _, session in cx.sessions:list() do
+						if session.name == "Remote" then far = session.id end
+					end
+					tern.tools.call("session"):next(function(res, err)
+						local listed
+						for _, session in decoded(res, err).rows do
+							if session.name == "Remote" then listed = session.id end
+						end
+						tern.tools.call("session", { operation = "switch", session = listed }):next(function(switched, err2, cx2)
+							local current = decoded(switched, err2).current_session
+							local api_current = cx2.sessions:current().id
+							tern.tools.call("session", { operation = "rename", session = far, name = RAW }):next(function(renamed, err3)
+								local name
+								for _, session in decoded(renamed, err3).sessions.rows do
+									if session.id == far then name = session.name end
+								end
+								tern.tools.call("inspect", { object = "window" }):next(function(seen, err4)
+									local overview = decoded(seen, err4)
+									RESULT = tern.json.encode({
+										listed = listed == far and far >= 2 ^ 52,
+										switched = current == far and api_current == far,
+										renamed = name == RAW,
+										overview = overview.current_session == far and overview.tabs.rows[1].session == far
+											and overview.sessions.rows[2].name == RAW,
+									})
+								end)
+							end)
+						end)
+					end)
+				end,
+			})
+		"#;
+		let (mut app, _dir) =
+			window_with(entry, &["tools", "tools.write"], &["tools", "tools.write"]);
+		let near = app.session.space;
+		let local = app.session.new_space(Some(String::from("Remote")));
+		let far = hosts::tagged(1, (0x12 << 32) | 3);
+		app.session
+			.spaces
+			.iter_mut()
+			.find(|space| space.id == local)
+			.unwrap()
+			.id = far;
+		let at = app.session.nav.active;
+		let tab = &app.session.tabs[at];
+		let (tab, pane) = (tab.id, tab.focus);
+		let far_pane = hosts::tagged(1, (0x12 << 32) | 4);
+		app.session.pane_mut(pane).unwrap().id = far_pane;
+		app.session.tabs[at] = Tab::alone(tab, far, far_pane);
+		app.session.switch_space(near);
+		exec(&app, &format!("RAW = '{far_pane}'"));
+		assert!(run_action(&mut app, "plugin.helper.trip"));
+		for _ in 0..8 {
+			poll(&mut app);
+		}
+		assert_eq!(
+			result(&app),
+			serde_json::json!({ "listed": true, "switched": true, "renamed": true, "overview": true })
+		);
+	}
+
+	#[test]
 	fn registered_actions_are_listed_and_run_by_label_from_a_window_command() {
 		let entry = r#"
 			local tern = require("tern")
