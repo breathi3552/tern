@@ -456,19 +456,22 @@ pub struct TabView {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SessionView {
 	/// Its id.
-	pub id:     u64,
+	pub id:           u64,
 	/// Its name.
-	pub name:   String,
+	pub name:         String,
 	/// Its color label (`None`: none).
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub color:  Option<crate::session::TabColor>,
+	pub color:        Option<crate::session::TabColor>,
+	/// Its saved Start folder expression, absent when it inherits.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub start_folder: Option<String>,
 	/// The session shown (by the window that published last).
-	pub shown:  bool,
+	pub shown:        bool,
 	/// Its tabs in order.
-	pub tabs:   Vec<TabView>,
+	pub tabs:         Vec<TabView>,
 	/// Its parked blocks (its deck), out of every tab: the quiet ones
 	/// oldest first, then those that came to need attention while parked.
-	pub parked: Vec<Block>,
+	pub parked:       Vec<Block>,
 }
 
 /// Every session, tab and block ([`Script::tree`], `tern ls`).
@@ -833,11 +836,12 @@ impl Script {
 			.spaces
 			.iter()
 			.map(|space| SessionView {
-				id:     space.id,
-				name:   space.name.clone(),
-				color:  space.color,
-				shown:  space.id == s.space,
-				tabs:   s
+				id:           space.id,
+				name:         space.name.clone(),
+				color:        space.color,
+				start_folder: space.start_folder.clone(),
+				shown:        space.id == s.space,
+				tabs:         s
 					.space_tabs(space.id)
 					.into_iter()
 					.enumerate()
@@ -862,7 +866,7 @@ impl Script {
 						}
 					})
 					.collect(),
-				parked: space.park.cards().map(|id| self.block(id, None)).collect(),
+				parked:       space.park.cards().map(|id| self.block(id, None)).collect(),
 			})
 			.collect();
 		let detached = self
@@ -1430,6 +1434,35 @@ impl Script {
 				.ok_or_else(|| invalid("no such session"))?;
 			s.structure.override_session_name(space, name);
 			Ok(())
+		})
+	}
+
+	/// Sets the raw Start folder of the session named by `spec`, returning its
+	/// id. Blank input restores inheritance.
+	///
+	/// # Errors
+	/// When the session cannot be found, the daemon predates Start folders,
+	/// or the layout edit cannot be published.
+	pub(super) fn set_session_start_folder(&mut self, spec: &str, path: &str) -> io::Result<u64> {
+		if self.client.level() < wire::SESSION_START_FOLDER_LEVEL {
+			return Err(io::Error::new(
+				io::ErrorKind::Unsupported,
+				stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned(),
+			));
+		}
+		let session = self.session(spec)?;
+		let path = (!path.trim().is_empty()).then_some(path);
+		self.commit(&[], |s| {
+			let space = s
+				.structure
+				.spaces
+				.iter_mut()
+				.find(|x| x.id == session)
+				.ok_or_else(|| invalid("no such session"))?;
+			if space.start_folder.as_deref() != path {
+				space.start_folder = path.map(str::to_owned);
+			}
+			Ok(session)
 		})
 	}
 
@@ -3841,6 +3874,25 @@ mod tests {
 	fn workplane(s: &mut Structure, id: u64) {
 		let pane = s.panes.iter_mut().find(|p| p.id == id).expect("the pane");
 		pane.workplane = Some(crate::session::WorkplaneBlock::default());
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn scripts_refuse_start_folder_writes_to_older_daemons() {
+		crate::daemon::client::with_test_window(|socket, window, _| {
+			window.publish(serde_json::to_string(&structure()).unwrap());
+			window.inspect().unwrap();
+			let mut script = Script::connect_in(socket, "").unwrap();
+			assert_eq!(script.set_session_start_folder("work", "~").unwrap(), 1);
+
+			script
+				.client
+				.pretend_level(wire::SESSION_START_FOLDER_LEVEL - 1);
+			let err = script.set_session_start_folder("work", "").unwrap_err();
+			assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+			script.reload().unwrap();
+			assert_eq!(script.tree().sessions[0].start_folder.as_deref(), Some("~"));
+		});
 	}
 
 	#[test]

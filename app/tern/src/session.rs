@@ -3719,6 +3719,28 @@ impl Session {
 		true
 	}
 
+	/// Sets the raw Start folder from automation. A remote edit needs a live
+	/// link, not just a client that can hold requests while reconnecting.
+	pub(crate) fn edit_session_start_folder(&mut self, id: u64, path: &str) -> Result<(), String> {
+		let host = hosts::host_of(id);
+		if !hosts::on_this_machine(host)
+			&& !self.host(host).is_some_and(|h| {
+				h.link.state == hosts::HostState::Connected && h.link.client().is_some()
+			}) {
+			return Err(stencil_i18n::tr!("cli.session_hosts.the_host_is_not_connected").into_owned());
+		}
+		// A standalone window needs no daemon. An attached local one must
+		// support the same writes as scripts connected to it directly.
+		let old_local = hosts::on_this_machine(host)
+			&& self
+				.screen_client(host)
+				.is_some_and(|c| c.level() < crate::daemon::wire::SESSION_START_FOLDER_LEVEL);
+		if old_local || !self.set_session_start_folder(id, path) {
+			return Err(stencil_i18n::tr!("core.menus.session_start_folder_unsupported").into_owned());
+		}
+		Ok(())
+	}
+
 	/// The spaces in the vertical tab list's order: by host (in host
 	/// order), then in switcher order.
 	pub fn listed_spaces(&self) -> Vec<&Space> {

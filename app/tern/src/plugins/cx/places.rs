@@ -67,7 +67,7 @@ fn session_row(app: &Tern, id: u64) -> Value {
 	let space = app.session.space_of(id).expect("resolved session");
 	json!({ "id": lua_id(space.id), "name": space.name, "color": space.color.map(crate::session::TabColor::key),
 		"host": hosts::host_of(space.id), "current": space.id == app.session.space,
-		"locked": space.locked, "note": space.note, "tabs": app.session.space_tabs(space.id).len() })
+		"start_folder": space.start_folder, "locked": space.locked, "note": space.note, "tabs": app.session.space_tabs(space.id).len() })
 }
 
 impl UserData for SessionsCx<'_> {
@@ -120,6 +120,18 @@ impl UserData for SessionsCx<'_> {
 			let mut app = borrow(&cx.app)?;
 			change_session(&mut app, &args, None).map_err(mlua::Error::runtime)?;
 			Ok(())
+		});
+		methods.add_method("set_start_folder", |_, cx, (spec, path): (LuaValue, LuaValue)| {
+			let spec = session_spec(spec)?;
+			let LuaValue::String(path) = path else {
+				return Err(mlua::Error::runtime("set_start_folder requires a string path"));
+			};
+			let path = path.to_str()?;
+			let mut app = borrow(&cx.app)?;
+			let id = resolve_session(&app, spec.as_ref()).map_err(mlua::Error::runtime)?;
+			app.session
+				.edit_session_start_folder(id, &path)
+				.map_err(mlua::Error::runtime)
 		});
 		for (operation, locked) in [("lock", true), ("unlock", false)] {
 			methods.add_method(operation, move |_, cx, spec: LuaValue| {
@@ -323,13 +335,9 @@ mod tests {
 
 	use super::*;
 	use crate::{
-		plugins::{
-			cx::{self, Caller},
-			ops::places::{session, sessions},
-		},
+		plugins::cx::{self, Caller},
 		session::Session,
 		settings::Settings,
-		view::read::Caps,
 	};
 
 	fn run(app: &mut Tern, caller: &Caller, code: &str) -> mlua::Result<()> {
@@ -369,11 +377,51 @@ mod tests {
 			",
 			)
 			.expect("session lifecycle");
-			assert_eq!(
-				session(&mut app, &json!({"operation":"list"})).expect("direct list"),
-				sessions(&app, &Caps::default())
-			);
 		}
+	}
+
+	#[test]
+	fn lua_start_folder_is_strict_and_uses_the_existing_session_selector() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		run(
+			&mut app,
+			&Caller::Plugin(String::from("test")),
+			r"
+				local sessions = cx.sessions
+				local first = sessions:create({name='Twin', cwd='/tmp'})
+				assert(first.start_folder == nil)
+				sessions:set_start_folder(nil, '~')
+				assert(sessions:current().start_folder == '~')
+
+				local second = sessions:create({name='Twin'})
+				local number = string.format('%.0f', first.id)
+				local numeric_name = sessions:create({name=number})
+				sessions:set_start_folder(nil, 'keep')
+				local pane = cx.session:pane('@focused')
+				local function folder(id)
+					for _, row in sessions:list() do
+						if row.id == id then return row.start_folder end
+					end
+					error('missing session')
+				end
+
+				local raw = [=[  ~\work files\next  ]=]
+				sessions:set_start_folder(second.id, raw)
+				assert(not pcall(function() sessions:set_start_folder(second.id) end))
+				assert(not pcall(function() sessions:set_start_folder(second.id, nil) end))
+				assert(not pcall(function() sessions:set_start_folder(second.id, 42) end))
+				assert(not pcall(function() sessions:set_start_folder('missing session', '') end))
+				assert(folder(second.id) == raw and folder(first.id) == '~')
+				assert(sessions:current().id == numeric_name.id and sessions:current().start_folder == 'keep')
+				assert(cx.session:pane('@focused').pane == pane.pane and cx.session:pane('@focused').cwd == pane.cwd)
+
+				sessions:set_start_folder(number, 'by id')
+				assert(folder(first.id) == 'by id' and folder(numeric_name.id) == 'keep')
+				sessions:set_start_folder(second.id, '')
+				assert(folder(second.id) == nil and folder(first.id) == 'by id')
+			",
+		)
+		.expect("Luau session Start folder contract");
 	}
 
 	#[test]

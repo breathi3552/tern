@@ -441,6 +441,67 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 	assert_eq!(blocks_of(&here), [json!(shell)], "{here:#}");
 }
 
+#[test]
+fn session_start_folder_edits_a_background_session_in_the_chosen_window() {
+	fn session(tree: &Value, id: u64) -> &Value {
+		tree["sessions"]
+			.as_array()
+			.expect("sessions")
+			.iter()
+			.find(|s| s["id"] == id)
+			.expect("the session is listed")
+	}
+
+	let d = daemon("start-folder");
+	let _first = connect(&d.socket);
+	let _second =
+		Client::connect_as(&d.socket, ClientKind::Window, "2").expect("a second window connects");
+	let create = |window: &str, name: &str, cwd: Option<&str>| {
+		let mut args = vec!["new", "session", name, "--window", window, "--json"];
+		if let Some(cwd) = cwd {
+			args.extend(["--cwd", cwd]);
+		}
+		args.extend(["--", "/bin/cat"]);
+		json_of(&d.socket, &args)["session"].as_u64().unwrap()
+	};
+	let first = create("", "work", None);
+	let shown = create("2", "work", Some("/tmp"));
+	let target = create("2", "background", None);
+	let target_id = target.to_string();
+	ok(&d.socket, &["rename", "session", &target_id, "work", "--window", "2"]);
+	let list = |window| json_of(&d.socket, &["ls", "--window", window, "--json"]);
+	let before = list("2");
+	for id in [shown, target] {
+		assert!(session(&before, id).get("start_folder").is_none());
+	}
+
+	let set = |session, path| {
+		json_of(&d.socket, &["set", "session-start-folder", session, path, "--window", "2", "--json"])
+	};
+	assert_eq!(set("work", "~"), json!({ "session": shown }));
+	let raw = r" ~/files with spaces\checkout ";
+	assert_eq!(set(&target_id, raw), json!({ "session": target }));
+	let missing = tern(&d.socket, &["set", "session-start-folder", &target_id, "--window", "2"]);
+	assert_eq!(missing.status.code(), Some(2));
+	let after = list("2");
+	assert_eq!(session(&after, target)["start_folder"], raw);
+	assert_eq!(session(&after, shown)["start_folder"], "~");
+	assert_eq!(session(&after, shown)["shown"], true);
+	assert_eq!(session(&after, target)["shown"], false);
+	let cwd = session(&before, target)["tabs"][0]["blocks"][0]["cwd"]
+		.as_str()
+		.unwrap();
+	assert_eq!(session(&after, target)["tabs"][0]["blocks"][0]["cwd"], cwd);
+	assert!(session(&list(""), first).get("start_folder").is_none());
+
+	assert!(
+		ok(&d.socket, &["set", "session-start-folder", &target_id, "", "--window", "2"]).is_empty()
+	);
+	assert!(session(&list("2"), target).get("start_folder").is_none());
+	ok(&d.socket, &["set", "session-start-folder", &target_id, "--window", "2", "--", "--folder"]);
+	assert_eq!(session(&list("2"), target)["start_folder"], "--folder");
+}
+
 /// A script connected to the daemon on `socket` for the first window,
 /// having loaded what runs there.
 fn script(socket: &Path) -> Script {

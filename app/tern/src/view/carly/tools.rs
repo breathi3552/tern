@@ -334,16 +334,18 @@ fn build_registry() -> Vec<Builtin> {
 				name:        "session".into(),
 				label:       "Manage sessions".into(),
 				description: String::from(
-					"List, switch, create, rename or close Tern sessions directly, without a picker. A \
+					"List, switch, create, rename, close or set the Start folder of Tern sessions. A \
 					 session is its numeric id or exact name (default current). Create switches to the \
-					 new session and opens its first tab. Close ends its programs.",
+					 new session and opens its first tab. Close ends its programs. Listing returns the \
+					 optional raw start_folder; set_start_folder updates it without switching sessions.",
 				),
 				parameters:  json!({
 					"type": "object",
 					"properties": {
-						"operation": { "type": "string", "enum": ["list","switch","create","rename","close"], "default": "list" },
+						"operation": { "type": "string", "enum": ["list","switch","create","rename","close","set_start_folder"], "default": "list" },
 						"session": { "type": ["string","integer"] },
-						"name": { "type": "string" }
+						"name": { "type": "string" },
+						"path": { "type": "string", "description": "Required for set_start_folder. An empty or all-whitespace string clears the override." }
 					}
 				}),
 			},
@@ -1208,11 +1210,6 @@ fn page(mut values: impl Iterator<Item = Value>, caps: &super::super::read::Caps
 	json!({ "rows": rows, "first": skipped + 1, "total": total, "more": more })
 }
 
-/// Session metadata is independent of which tab is visible.
-fn sessions(app: &Tern, caps: &super::super::read::Caps) -> Value {
-	ops::places::sessions(app, caps)
-}
-
 /// The `processes` inventory and `inspect object=processes`: this window's
 /// machine's.
 fn processes(app: &mut Tern, args: &Value) -> Outcome {
@@ -1276,11 +1273,11 @@ fn inspect(app: &Tern, args: &Value) -> Answer {
 	json_answer(match object {
 		"window" => json!({
 			"current_session": s.space, "active_tab": s.tab().map(|tab| tab.id),
-			"focused_pane": s.focus_id(), "sessions": sessions(app, &caps),
+			"focused_pane": s.focus_id(), "sessions": ops::places::sessions(app, &caps, false),
 			"hosts": host_list(), "tabs": tabs(), "panes": panes(),
 			"processes": super::super::procs::state(app),
 		}),
-		"sessions" => sessions(app, &caps),
+		"sessions" => ops::places::sessions(app, &caps, true),
 		"hosts" => host_list(),
 		"tabs" => tabs(),
 		"panes" => panes(),
@@ -1653,6 +1650,58 @@ mod tests {
 			..Default::default()
 		};
 		Tern::new(Session::new(settings, std::env::temp_dir(), true))
+	}
+
+	#[cfg(hosts)]
+	#[test]
+	fn carly_session_tool_reads_sets_and_clears_without_switching_sessions() {
+		fn row(list: &Value, id: u64) -> &Value {
+			let rows = list["rows"].as_array().unwrap();
+			rows.iter().find(|row| row["id"] == id).unwrap()
+		}
+
+		let call = |app: &mut Tern, args| {
+			let request = Call {
+				id: String::new(),
+				name: "session".into(),
+				args,
+				origin: tern_carly::Origin::User,
+			};
+			let Outcome::Now(answer) = run(app, &request) else {
+				panic!("session tool must answer immediately");
+			};
+			answer
+		};
+		let ok = |app: &mut Tern, args| {
+			let answer = call(app, args);
+			assert!(!answer.error, "{}", answer.text);
+			serde_json::from_str::<Value>(&answer.text).unwrap()
+		};
+		let mut app = command_app();
+		let target = app.session.new_space(Some("Twin".into()));
+		let current = app.session.new_space(Some("Twin".into()));
+		let raw = r"  ..\work files  ";
+		ok(&mut app, json!({"operation": "set_start_folder", "path": "~"}));
+		let updated =
+			ok(&mut app, json!({"operation": "set_start_folder", "session": target, "path": raw}));
+		assert_eq!(updated["current_session"], current);
+		for bad in [
+			json!({"operation": "set_start_folder", "session": target}),
+			json!({"operation": "set_start_folder", "session": target, "path": null}),
+			json!({"operation": "set_start_folder", "session": target, "path": 42}),
+			json!({"operation": "set_start_folder", "session": "missing session", "path": ""}),
+		] {
+			assert!(call(&mut app, bad).error);
+		}
+		let list = ok(&mut app, json!({"operation": "list"}));
+		assert_eq!(row(&list, target)["start_folder"], raw);
+		let front = row(&list, current);
+		assert_eq!(front["current"], true);
+		assert_eq!(front["start_folder"], "~");
+
+		ok(&mut app, json!({"operation": "set_start_folder", "session": target, "path": " \t "}));
+		let list = ok(&mut app, json!({"operation": "list"}));
+		assert!(row(&list, target).get("start_folder").is_none());
 	}
 
 	#[test]

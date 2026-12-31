@@ -32,6 +32,9 @@ pub enum Sess {
 	/// Sets the current session's color (`none` clears it).
 	#[op("session color {color}")]
 	Color(String),
+	/// Sets the current Session's Start folder; an empty string clears it.
+	#[op("session start-folder {path}")]
+	StartFolder(String),
 	/// Closes the current session.
 	///
 	/// Through [`super::guard`]: a locked session refuses, and Confirm before
@@ -106,8 +109,8 @@ impl Sess {
 	/// Runs the command.
 	///
 	/// # Errors
-	/// When `session switch` names no session, or an `agents` command no
-	/// agent.
+	/// When the named session or agent is not found, or the Start folder
+	/// cannot be set on the current host.
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let s = &mut app.session;
 		match self {
@@ -142,6 +145,13 @@ impl Sess {
 					)
 				};
 				s.color_space(space, color);
+			},
+			Self::StartFolder(path) => {
+				s.edit_session_start_folder(s.space, path)
+					.map_err(CommandError::Failed)?;
+				// Publish like a rename, without waiting for the shell running ctl.
+				app.render();
+				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Close => {
 				let space = s.space;

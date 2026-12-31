@@ -341,6 +341,15 @@ const COMMANDS: &[Cmd] = &[
 		}],
 		..cmd("rename", "a session, or a block's tab")
 	},
+	Cmd {
+		flags: SCRIPT,
+		verbs: &[Cmd {
+			args: &[Arg::Session, Arg::Dir],
+			dashes: Some(Arg::Dir),
+			..cmd("session-start-folder", "set or clear a session's Start folder")
+		}],
+		..cmd("set", "change a session setting")
+	},
 	Cmd { flags: SCRIPT, args: &[Arg::Block], ..cmd("focus", "show a block in its window") },
 	Cmd { flags: SCRIPT, args: &[Arg::Block], ..cmd("close", "close a block") },
 	Cmd {

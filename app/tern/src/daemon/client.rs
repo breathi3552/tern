@@ -3722,6 +3722,22 @@ fn client_nonce() -> u128 {
 	}
 }
 
+/// Runs a test with the first window of a private in-process daemon.
+#[cfg(all(test, desktop))]
+pub(crate) fn with_test_window(test: impl FnOnce(&Path, &Client, Welcome)) {
+	let dir = tempfile::tempdir().unwrap();
+	let socket = super::private_socket(dir.path());
+	let path = socket.clone();
+	let server = stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+		.spawn(move || super::serve(&path))
+		.expect("daemon thread");
+	let (window, welcome) =
+		Client::await_daemon(&socket, "", DaemonStart::Launch, Attach::Restore).unwrap();
+	test(&socket, &window, welcome);
+	window.shared.send(&Request::Stop);
+	server.join().unwrap().unwrap();
+}
+
 /// Keeps what a client would send (tests).
 #[cfg(all(test, desktop))]
 struct Recorder(Arc<Mutex<Vec<Request>>>);

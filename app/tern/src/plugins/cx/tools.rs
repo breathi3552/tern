@@ -119,9 +119,13 @@ fn sdk_ids(session: &Session, text: String) -> String {
 	out
 }
 
-fn answer_json(session: &Session, answer: Answer) -> Json {
+fn answer_json(answer: Answer, pane_ids: Option<&Session>) -> Json {
 	let mut out = Map::with_capacity(3);
-	out.insert(String::from("text"), Json::String(sdk_ids(session, answer.text)));
+	let text = match pane_ids {
+		Some(session) => sdk_ids(session, answer.text),
+		None => answer.text,
+	};
+	out.insert(String::from("text"), Json::String(text));
 	out.insert(String::from("error"), Json::Bool(answer.error));
 	if !answer.images.is_empty() {
 		out.insert(
@@ -191,7 +195,13 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 			Outcome::Now(answer) => {
 				let data = Awaitable::hold(lua, "tool")?;
 				let id = data.borrow::<Awaitable>()?.id;
-				let value = from_json(lua, &answer_json(&app.session, answer))?;
+				// Numbers in session paths are never pane ids.
+				let pane_ids = match call.name.as_str() {
+					"session" => None,
+					"inspect" if call.args["object"] == "sessions" => None,
+					_ => Some(&app.session),
+				};
+				let value = from_json(lua, &answer_json(answer, pane_ids))?;
 				Awaitable::settle(lua, id, Ok(value));
 				Ok(data)
 			},
@@ -201,7 +211,7 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 				crate::plugins::pending::hold(lua, &mut app, "tool", None, move |app, now| {
 					wait
 						.step(app, now)
-						.map(|answer| Ok(answer_json(&app.session, answer)))
+						.map(|answer| Ok(answer_json(answer, Some(&app.session))))
 				})
 			},
 		}
